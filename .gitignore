@@ -1,0 +1,13 @@
+node_modules/
+ocr-result.txt
+ocr-result.tsv
+*.xlsx
+*.log
+portable/.go-cache/
+portable/.go-mod/
+portable/__pycache__/
+portable/payload.zip
+/outputs/
+/1.png
+/2.jpg
+/ocr-data/

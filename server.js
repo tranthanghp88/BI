@@ -1,0 +1,134 @@
+const http = require('node:http');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const sharp = require('sharp');
+const { createWorker, PSM } = require('tesseract.js');
+const { parseScreenshot, mergeScans, parseNumber, recordIssues } = require('./src/parser');
+const { createWorkbook } = require('./src/export');
+const { imageLayout } = require('./src/image-layout');
+
+const ROOT = __dirname;
+const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
+let workerPromise;
+let scanQueue = Promise.resolve();
+
+function getWorker() {
+  if (!workerPromise) {
+    workerPromise = createWorker(['vie', 'eng'], 1, {
+      langPath: path.join(ROOT, 'ocr-data'),
+      cachePath: path.join(ROOT, 'ocr-data'),
+    }).then(async worker => {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+      return worker;
+    }).catch(error => { workerPromise = undefined; throw error; });
+  }
+  return workerPromise;
+}
+
+function json(res, status, value) {
+  const body = Buffer.from(JSON.stringify(value));
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Length': body.length });
+  res.end(body);
+}
+
+function readJson(req, maxBytes = 65 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let bytes = 0;
+    req.on('data', chunk => {
+      bytes += chunk.length;
+      if (bytes > maxBytes) { reject(new Error('Tệp quá lớn. Tối đa 10 ảnh, mỗi ảnh 12 MB.')); req.destroy(); }
+      else chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
+      catch { reject(new Error('Dữ liệu gửi lên không hợp lệ.')); }
+    });
+    req.on('error', reject);
+  });
+}
+
+async function recognizeImages(images) {
+  if (!Array.isArray(images) || !images.length || images.length > 10) throw new Error('Hãy chọn từ 1 đến 10 ảnh.');
+  const worker = await getWorker();
+  const scans = [];
+  for (const image of images) {
+    if (typeof image?.data !== 'string' || !image.data) throw new Error('Thiếu dữ liệu ảnh.');
+    const bytes = Buffer.from(image.data.split(',').pop(), 'base64');
+    if (bytes.length > 12 * 1024 * 1024) throw new Error(`${image.name || 'Ảnh'} vượt quá 12 MB.`);
+    const metadata = await sharp(bytes).metadata();
+    if (!metadata.width || !metadata.height) throw new Error(`${image.name || 'Ảnh'} không đọc được.`);
+    const result = await worker.recognize(await sharp(bytes).png().toBuffer(), {}, { tsv: true, text: true });
+    const scan = parseScreenshot(result.data.tsv, metadata.width);
+    if (!scan.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${image.name || 'ảnh'}. Hãy dùng ảnh chụp rõ đầy đủ bảng.`);
+    const categoryById = new Map(scan.categories.map(category => [category.id, category]));
+    const suspicious = scan.records.filter(record => record.issues.includes('Kiểm tra số OCR'));
+    if (suspicious.length) {
+      await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: '0123456789.,' });
+      try {
+        for (const record of suspicious) {
+          const values = {};
+          for (const [field, start] of [['actual', 0.335], ['target', 0.462]]) {
+            const left = Math.round(metadata.width * start);
+            const top = Math.max(0, record.sourceTop - 21);
+            const crop = await sharp(bytes).extract({ left, top, width: Math.round(metadata.width * 0.12), height: Math.min(72, metadata.height - top) }).resize({ width: Math.round(metadata.width * 0.48) }).normalize().png().toBuffer();
+            values[field] = parseNumber((await worker.recognize(crop)).data.text);
+          }
+          const candidate = { ...record, ...Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null)) };
+          const category = categoryById.get(record.categoryId);
+          if (recordIssues(candidate, category).length < record.issues.length) {
+            record.actual = candidate.actual;
+            record.target = candidate.target;
+            record.issues = recordIssues(record, category);
+          }
+        }
+      } finally {
+        await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' });
+      }
+    }
+    scan.records.forEach(record => delete record.sourceTop);
+    scans.push(scan);
+  }
+  return mergeScans(scans);
+}
+
+async function serveFile(res, filename, type) {
+  const bytes = await fs.readFile(path.join(ROOT, 'public', filename));
+  res.writeHead(200, { 'Content-Type': type, 'Content-Length': bytes.length });
+  res.end(bytes);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url, `http://localhost:${PORT}`);
+    if (req.method === 'GET' && url.pathname === '/') return await serveFile(res, 'index.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/style.css') return await serveFile(res, 'style.css', 'text/css; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/app.js') return await serveFile(res, 'app.js', 'text/javascript; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/bi.ico') return await serveFile(res, 'bi.ico', 'image/x-icon');
+    if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true });
+    if (req.method === 'POST' && url.pathname === '/api/scan') {
+      const input = await readJson(req);
+      const job = scanQueue.then(() => recognizeImages(input.images));
+      scanQueue = job.catch(() => {});
+      return json(res, 200, await job);
+    }
+    if (req.method === 'POST' && ['/api/export', '/api/export-image'].includes(url.pathname)) {
+      const input = await readJson(req, 8 * 1024 * 1024);
+      const bytes = Buffer.from(await createWorkbook(input));
+      if (url.pathname === '/api/export-image') return json(res, 200, await imageLayout(bytes));
+      const filename = `KPI_thi_dua_${new Date().toISOString().slice(0, 10)}.xlsx`;
+      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Length': bytes.length });
+      return res.end(bytes);
+    }
+    json(res, 404, { error: 'Không tìm thấy trang.' });
+  } catch (error) {
+    console.error(error);
+    if (!res.headersSent && !res.destroyed) json(res, 400, { error: error.message || 'Có lỗi khi xử lý.' });
+  }
+});
+
+server.listen(PORT, '127.0.0.1', async () => {
+  const port = server.address().port;
+  console.log(`BI - Sức khỏe siêu thị: http://127.0.0.1:${port}`);
+  if (process.env.BI_PORTABLE === '1') await fs.writeFile(process.env.BI_READY_FILE || path.join(ROOT, 'ready-port'), String(port));
+});

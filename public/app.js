@@ -1,0 +1,367 @@
+const $ = id => document.getElementById(id);
+const STORAGE_KEY = 'kpi-shop-session-v1';
+const DEFAULT_COLORS = { greenFill: '#eaf7ef', greenText: '#00a65a', redFill: '#fdebec', redText: '#e00000' };
+let data = null;
+let selectedCategories = new Set();
+let selectedEmployees = new Set();
+let colors = { ...DEFAULT_COLORS };
+let currentTab = 'preview';
+let files = [];
+
+function todayLocalIso() {
+  const date = new Date();
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function displayDate(iso) {
+  return iso.split('-').reverse().join('/');
+}
+
+function readReportDate() {
+  const match = $('reportDateInput').value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!match) return null;
+  const iso = `${match[3]}-${match[2]}-${match[1]}`;
+  const date = new Date(iso);
+  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+}
+
+function validColor(value, fallback) {
+  return /^#[0-9a-f]{6}$/i.test(value || '') ? value.toLowerCase() : fallback;
+}
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+}
+
+function save() {
+  if (!data) return;
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, colors, selectedCategories: [...selectedCategories], selectedEmployees: [...selectedEmployees] })); }
+  catch { /* A large scan can exceed browser storage; the current session still works. */ }
+}
+
+function setStatus(message, isError = false) {
+  $('status').textContent = message;
+  $('status').classList.toggle('error', isError);
+}
+
+function formatNumber(value) {
+  return Number.isFinite(value) ? new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value) : '—';
+}
+
+function formatPercent(value) {
+  return Number.isFinite(value) ? `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 }).format(value)}%` : '—';
+}
+
+function selectedMetrics() {
+  return [...new Set([...document.querySelectorAll('.metric:checked')].map(input => input.value).concat('projected'))];
+}
+
+function currentSelection() {
+  return {
+    categories: data.categories.filter(category => selectedCategories.has(category.id)),
+    employees: data.employees.filter(employee => selectedEmployees.has(employee.id)),
+    metrics: selectedMetrics(),
+    includeShop: $('includeShop').checked,
+  };
+}
+
+function renderList(kind) {
+  const category = kind === 'category';
+  const source = category ? data.categories : data.employees;
+  const selected = category ? selectedCategories : selectedEmployees;
+  const query = $(category ? 'categorySearch' : 'employeeSearch').value.trim().toLocaleLowerCase('vi');
+  $(category ? 'categoryList' : 'employeeList').innerHTML = source.filter(item => `${item.id} ${item.label || item.name}`.toLocaleLowerCase('vi').includes(query)).map(item => `
+    <label class="check-item ${category && !item.hasDetails ? 'collapsed' : ''}">
+      <input type="checkbox" data-kind="${kind}" data-id="${escapeHtml(item.id)}" ${selected.has(item.id) ? 'checked' : ''}>
+      <input class="text-edit" type="text" title="Bấm để sửa tên" data-edit-kind="${kind}" data-id="${escapeHtml(item.id)}" value="${escapeHtml(category ? item.label : `${item.id} - ${item.name}`)}">
+    </label>`).join('');
+}
+
+function renderPreview() {
+  const { categories, employees, metrics, includeShop } = currentSelection();
+  const metricNames = { target: 'TARGET', actual: 'LŨY KẾ', projected: 'HOÀN THÀNH DỰ KIẾN' };
+  const groups = [...employees.map(employee => ({ id: employee.id, name: `${employee.id} - ${employee.name}` }))];
+  if (includeShop) groups.push({ id: 'shop', name: data.metadata.shop || 'CỬA HÀNG' });
+  const records = new Map(data.records.map(record => [`${record.categoryId}:${record.employeeId}`, record]));
+  if (!categories.length || !metrics.length || !groups.length) {
+    $('previewWrap').innerHTML = '<p class="editor-intro">Chọn ít nhất một ngành hàng, một chỉ số và một nhóm cột để xem bảng.</p>';
+    $('imageBtn').disabled = $('exportBtn').disabled = true;
+    return;
+  }
+  $('imageBtn').disabled = $('exportBtn').disabled = false;
+  const headGroups = groups.map(group => `<th colspan="${metrics.length}">${escapeHtml(group.name)}</th>`).join('');
+  const subheads = groups.map(() => metrics.map(metric => `<th>${metricNames[metric]}</th>`).join('')).join('');
+  const body = categories.map((category, index) => {
+    const cells = groups.map(group => {
+      const source = group.id === 'shop' ? category : records.get(`${category.id}:${group.id}`);
+      return metrics.map(metric => {
+        const value = source?.[metric];
+        const cls = metric === 'projected' && Number.isFinite(value) ? (value >= 100 ? 'good' : 'bad') : !Number.isFinite(value) ? 'missing' : '';
+        const style = metric === 'projected' && Number.isFinite(value)
+          ? ` style="background:${value >= 100 ? colors.greenFill : colors.redFill};color:${value >= 100 ? colors.greenText : colors.redText}"`
+          : '';
+        return `<td class="${cls}"${style}>${metric === 'projected' ? formatPercent(value) : formatNumber(value)}</td>`;
+      }).join('');
+    }).join('');
+    return `<tr><td class="index">${index + 1}</td><td class="row-label">${escapeHtml(category.label)}</td>${cells}</tr>`;
+  }).join('');
+  $('previewWrap').innerHTML = `<table class="preview-table"><thead><tr><th class="index" rowspan="2">STT</th><th class="row-label">NHÂN VIÊN</th>${headGroups}</tr><tr><th class="row-label">NGÀNH HÀNG</th>${subheads}</tr></thead><tbody>${body}</tbody></table>`;
+  const collapsed = categories.filter(category => !category.hasDetails);
+  $('collapsedNote').classList.toggle('hidden', collapsed.length === 0);
+  $('collapsedNote').textContent = `${collapsed.length} ngành hàng trong ảnh đang thu gọn, nên các ô nhân viên của những ngành này để trống. Hãy quét thêm ảnh đã mở rộng hoặc thêm dòng thủ công.`;
+  $('selectionNote').textContent = `${categories.length} ngành hàng, ${employees.length} nhân viên${includeShop ? ', có tổng cửa hàng' : ''}`;
+}
+
+function renderEditor() {
+  const { categories, employees } = currentSelection();
+  const categoryById = new Map(data.categories.map(item => [item.id, item]));
+  const employeeById = new Map(data.employees.map(item => [item.id, item]));
+  const catIds = new Set(categories.map(item => item.id));
+  const empIds = new Set(employees.map(item => item.id));
+  const records = data.records.filter(record => catIds.has(record.categoryId) && empIds.has(record.employeeId));
+  $('editBody').innerHTML = records.map(record => {
+    const key = `${record.categoryId}|${record.employeeId}`;
+    const numberInput = (field, label) => `<input type="number" step="any" aria-label="${label}" data-record="${escapeHtml(key)}" data-field="${field}" value="${Number.isFinite(record[field]) ? record[field] : ''}">`;
+    return `<tr class="${record.issues?.length ? 'flagged' : ''}"><td>${escapeHtml(categoryById.get(record.categoryId)?.label)}</td><td>${escapeHtml(employeeById.get(record.employeeId)?.name)}<br><small>${escapeHtml(record.employeeId)}</small></td><td>${numberInput('target', 'Target')}</td><td>${numberInput('actual', 'Lũy kế')}</td><td>${numberInput('projected', 'Hoàn thành dự kiến (%)')}</td><td class="issue-text">${escapeHtml(record.issues?.join(', ') || '—')}</td></tr>`;
+  }).join('') || '<tr><td colspan="6">Chưa có dòng nhân viên trong phần đã chọn.</td></tr>';
+  $('addCategory').innerHTML = data.categories.map(category => `<option value="${escapeHtml(category.id)}">${escapeHtml(category.label)}</option>`).join('');
+}
+
+function render() {
+  if (!data) return;
+  $('workspace').classList.remove('hidden');
+  $('statCategories').textContent = data.categories.length;
+  $('statEmployees').textContent = data.employees.length;
+  const issues = data.records.filter(record => record.issues?.length).length;
+  $('statIssues').textContent = issues;
+  $('issueBadge').textContent = issues || '';
+  $('statCollapsed').textContent = data.categories.filter(category => !category.hasDetails).length;
+  $('periodInput').value = data.metadata.period || '';
+  $('shopInput').value = data.metadata.shop || '';
+  $('capturedInput').value = data.metadata.capturedAt || '';
+  $('reportDateInput').value = displayDate(data.metadata.reportDate || todayLocalIso());
+  document.querySelectorAll('[data-color]').forEach(input => { input.value = colors[input.dataset.color]; });
+  renderList('category');
+  renderList('employee');
+  renderPreview();
+  renderEditor();
+  save();
+}
+
+function setTab(tab) {
+  currentTab = tab;
+  $('previewTab').classList.toggle('active', tab === 'preview');
+  $('editTab').classList.toggle('active', tab === 'edit');
+  $('previewPanel').classList.toggle('hidden', tab !== 'preview');
+  $('editPanel').classList.toggle('hidden', tab !== 'edit');
+}
+
+async function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+async function scan() {
+  if (!files.length) return;
+  const typedShop = $('shopInput').value.trim();
+  const reportDate = readReportDate();
+  if (!reportDate) return setStatus('Nhập ngày hợp lệ theo định dạng dd/mm/yyyy.', true);
+  $('scanBtn').disabled = true;
+  setStatus('Đang đọc ảnh và nhận dạng dữ liệu. Ảnh dài có thể mất khoảng một phút...');
+  try {
+    const images = await Promise.all(files.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
+    const response = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ images }) });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Không đọc được ảnh.');
+    data = result;
+    data.metadata.shop = typedShop || data.metadata.shop;
+    data.metadata.reportDate = reportDate;
+    selectedCategories = new Set(data.categories.map(item => item.id));
+    selectedEmployees = new Set(data.employees.map(item => item.id));
+    render();
+    setStatus(`Đã đọc ${data.categories.length} ngành hàng và ${data.records.length} dòng nhân viên. Kiểm tra các ô được đánh dấu trước khi xuất.`);
+    $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  } catch (error) { setStatus(error.message, true); }
+  finally { $('scanBtn').disabled = files.length === 0; }
+}
+
+function renderWorkbookImage({ widths, heights, cells }) {
+  const offsets = sizes => sizes.reduce((points, size) => [...points, points.at(-1) + size], [0]);
+  const xs = offsets(widths);
+  const ys = offsets(heights);
+  const width = xs.at(-1);
+  const height = ys.at(-1);
+  const scale = Math.min(2, 16000 / width, 16000 / height, Math.sqrt(32_000_000 / (width * height)));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.ceil(width * scale);
+  canvas.height = Math.ceil(height * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Không tạo được ảnh bảng.');
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  for (const cell of cells) {
+    const x = xs[cell.col], y = ys[cell.row];
+    const w = xs[cell.col + cell.cols] - x, h = ys[cell.row + cell.rows] - y;
+    if (cell.fill) {
+      ctx.fillStyle = '#' + cell.fill.slice(-6);
+      ctx.fillRect(x, y, w, h);
+    }
+    if (cell.border) {
+      ctx.strokeStyle = '#333333';
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
+    if (!cell.text) continue;
+    ctx.fillStyle = cell.color ? '#' + cell.color.slice(-6) : '#181818';
+    const lines = cell.text.split('\n');
+    let size = (cell.size || 11) * 4 / 3;
+    const font = () => `${cell.italic ? 'italic ' : ''}${cell.bold ? 'bold ' : ''}${size}px "${cell.font || 'Times New Roman'}"`;
+    ctx.font = font();
+    const longest = Math.max(...lines.map(line => ctx.measureText(line).width), 1);
+    size *= Math.min(1, (w - 12) / longest, (h - 6) / (lines.length * size * 1.2));
+    ctx.font = font();
+    ctx.textAlign = ['left', 'right'].includes(cell.align) ? cell.align : 'center';
+    ctx.textBaseline = 'middle';
+    const tx = ctx.textAlign === 'left' ? x + 6 : ctx.textAlign === 'right' ? x + w - 6 : x + w / 2;
+    lines.forEach((line, index) => ctx.fillText(line, tx, y + h / 2 + (index - (lines.length - 1) / 2) * size * 1.2));
+  }
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('Không tạo được file PNG.')), 'image/png');
+  });
+}
+
+async function exportReport(asImage = false) {
+  if (!data) return;
+  data.metadata.shop = $('shopInput').value.trim();
+  data.metadata.period = $('periodInput').value.trim();
+  const reportDate = readReportDate();
+  if (!reportDate) return setStatus('Nhập ngày hợp lệ theo định dạng dd/mm/yyyy.', true);
+  data.metadata.reportDate = reportDate;
+  $('imageBtn').disabled = $('exportBtn').disabled = true;
+  try {
+    const response = await fetch(asImage ? '/api/export-image' : '/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, colors, categoryIds: [...selectedCategories], employeeIds: [...selectedEmployees], metricKeys: selectedMetrics(), includeShop: $('includeShop').checked }) });
+    if (!response.ok) throw new Error((await response.json()).error || 'Không xuất được Excel.');
+    const blob = asImage ? await renderWorkbookImage(await response.json()) : await response.blob();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    const period = ($('periodInput').value.trim() || 'chưa xác định').replace(/^tháng\s+/i, '');
+    const safeName = value => value.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '-').trim().replace(/[. ]+$/, '');
+    link.download = `Sức khỏe siêu thị ${safeName(data.metadata.shop || 'chưa đặt tên')} tháng ${safeName(period)}.${asImage ? 'png' : 'xlsx'}`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    setStatus(asImage ? 'Đã tạo ảnh toàn bảng.' : 'Đã tạo file Excel theo các mục bạn chọn.');
+  } catch (error) { setStatus(error.message, true); }
+  finally { $('imageBtn').disabled = $('exportBtn').disabled = false; }
+}
+
+$('imageInput').addEventListener('change', event => {
+  files = [...event.target.files];
+  $('fileList').textContent = files.length ? files.map(file => file.name).join(', ') : 'Chưa chọn ảnh';
+  $('scanBtn').disabled = !files.length;
+});
+for (const eventName of ['dragenter', 'dragover']) $('dropzone').addEventListener(eventName, event => { event.preventDefault(); $('dropzone').classList.add('dragging'); });
+for (const eventName of ['dragleave', 'drop']) $('dropzone').addEventListener(eventName, event => { event.preventDefault(); $('dropzone').classList.remove('dragging'); });
+$('dropzone').addEventListener('drop', event => {
+  files = [...event.dataTransfer.files].filter(file => file.type.startsWith('image/'));
+  $('fileList').textContent = files.length ? files.map(file => file.name).join(', ') : 'Chưa chọn ảnh';
+  $('scanBtn').disabled = !files.length;
+});
+$('scanBtn').addEventListener('click', scan);
+$('exportBtn').addEventListener('click', () => exportReport());
+$('imageBtn').addEventListener('click', () => exportReport(true));
+$('previewTab').addEventListener('click', () => setTab('preview'));
+$('editTab').addEventListener('click', () => setTab('edit'));
+$('categorySearch').addEventListener('input', () => renderList('category'));
+$('employeeSearch').addEventListener('input', () => renderList('employee'));
+$('includeShop').addEventListener('change', () => { renderPreview(); save(); });
+document.querySelectorAll('.metric').forEach(input => input.addEventListener('change', () => { renderPreview(); save(); }));
+for (const id of ['shopInput', 'reportDateInput']) {
+  const syncField = () => {
+    if (!data) return;
+    if (id === 'shopInput') data.metadata.shop = $(id).value.trim();
+    else if (readReportDate()) data.metadata.reportDate = readReportDate();
+    renderPreview(); save();
+  };
+  $(id).addEventListener('input', syncField);
+  $(id).addEventListener('change', syncField);
+}
+document.querySelectorAll('[data-color]').forEach(input => input.addEventListener('input', () => {
+  colors[input.dataset.color] = validColor(input.value, DEFAULT_COLORS[input.dataset.color]);
+  if (data) { renderPreview(); save(); }
+}));
+document.querySelectorAll('.metadata input').forEach(input => input.addEventListener('change', () => {
+  data.metadata[{ periodInput: 'period', capturedInput: 'capturedAt' }[input.id]] = input.value.trim();
+  renderPreview(); save();
+}));
+document.querySelectorAll('[data-action]').forEach(button => button.addEventListener('click', () => {
+  if (!data) return;
+  const category = button.dataset.action === 'all-categories';
+  if (category) selectedCategories = new Set(data.categories.map(item => item.id));
+  else selectedEmployees = new Set(data.employees.map(item => item.id));
+  render();
+}));
+document.addEventListener('change', event => {
+  const checkbox = event.target.closest('[data-kind]');
+  if (checkbox && data) {
+    const selected = checkbox.dataset.kind === 'category' ? selectedCategories : selectedEmployees;
+    checkbox.checked ? selected.add(checkbox.dataset.id) : selected.delete(checkbox.dataset.id);
+    renderPreview(); renderEditor(); save();
+  }
+  const label = event.target.closest('[data-edit-kind]');
+  if (label && data) {
+    if (label.dataset.editKind === 'category') data.categories.find(item => item.id === label.dataset.id).label = label.value.trim();
+    else {
+      const employee = data.employees.find(item => item.id === label.dataset.id);
+      employee.name = label.value.replace(new RegExp(`^${employee.id}\\s*-\\s*`), '').trim();
+    }
+    renderPreview(); renderEditor(); save();
+  }
+  const cell = event.target.closest('[data-record]');
+  if (cell && data) {
+    const record = data.records.find(item => `${item.categoryId}|${item.employeeId}` === cell.dataset.record);
+    record[cell.dataset.field] = cell.value === '' ? null : Number(cell.value);
+    record.issues = [];
+    if (record.actual === null) record.issues.push('Thiếu lũy kế');
+    if (record.actual !== 0 && record.target === null) record.issues.push('Thiếu target');
+    if (record.target !== null && record.projected === null) record.issues.push('Thiếu tỷ lệ dự kiến');
+    renderPreview(); renderEditor();
+    const issues = data.records.filter(item => item.issues?.length).length;
+    $('statIssues').textContent = issues; $('issueBadge').textContent = issues || '';
+    save();
+  }
+});
+$('addRowBtn').addEventListener('click', () => {
+  if (!data) return;
+  const categoryId = $('addCategory').value;
+  const employeeId = $('addEmployeeId').value.trim();
+  const name = $('addEmployeeName').value.trim();
+  if (!categoryId || !/^\d{4,7}$/.test(employeeId) || (!name && !data.employees.some(item => item.id === employeeId))) return setStatus('Nhập mã NV gồm 4 đến 7 chữ số và tên nhân viên.', true);
+  let employee = data.employees.find(item => item.id === employeeId);
+  if (!employee) { employee = { id: employeeId, name }; data.employees.push(employee); }
+  const values = { target: $('addTarget').value, actual: $('addActual').value, projected: $('addProjected').value };
+  const record = data.records.find(item => item.categoryId === categoryId && item.employeeId === employeeId);
+  const result = record || { categoryId, employeeId, issues: [] };
+  for (const [key, value] of Object.entries(values)) result[key] = value === '' ? null : Number(value);
+  if (!record) data.records.push(result);
+  data.categories.find(item => item.id === categoryId).hasDetails = true;
+  selectedEmployees.add(employeeId);
+  render();
+  setStatus('Đã thêm hoặc cập nhật dòng nhân viên.');
+});
+try {
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  if (saved?.data?.categories && saved?.data?.records) {
+    data = saved.data;
+    colors = Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([key, fallback]) => [key, validColor(saved.colors?.[key], fallback)]));
+    data.metadata.reportDate ||= todayLocalIso();
+    selectedCategories = new Set(saved.selectedCategories || data.categories.map(item => item.id));
+    selectedEmployees = new Set(saved.selectedEmployees || data.employees.map(item => item.id));
+    render();
+    setStatus('Đã mở lại dữ liệu lần quét trước trên trình duyệt này.');
+  }
+} catch { /* Ignore invalid browser storage. */ }
+if (!data) $('reportDateInput').value = displayDate(todayLocalIso());

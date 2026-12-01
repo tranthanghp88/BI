@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BI - Sức khỏe siêu thị (By Trần Văn Thắng - 62117)</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar"><div class="brand"><img class="brand-icon" src="/bi.ico" alt=""><span>BI - Sức khỏe siêu thị (By Trần Văn Thắng - 62117)</span></div><span class="top-note">Báo cáo thi đua ngành hàng</span></header>
+  <main class="page">
+    <section class="intro">
+      <div><h1>Quản lý thi đua</h1><p class="intro-copy">Quét ảnh, kiểm tra số liệu, chọn ngành hàng và nhân viên, rồi tải bảng theo mẫu.</p></div>
+    </section>
+
+    <section class="upload-card">
+      <div class="section-heading"><div><span class="step">01</span><h2>Nạp ảnh báo cáo</h2></div><span class="subtle">Có thể chọn nhiều ảnh chụp các phần của bảng</span></div>
+      <label class="dropzone" id="dropzone" for="imageInput"><span class="upload-icon">↑</span><strong>Kéo thả ảnh vào đây hoặc bấm để chọn</strong><span>PNG, JPG, WebP. Tối đa 10 ảnh, mỗi ảnh 12 MB.</span><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
+      <div class="report-controls"><label>Tên siêu thị (nhập tay)<input id="shopInput" type="text" placeholder="Ví dụ: Siêu thị 507 - 221 Lạch Tray"></label><label>Ngày đổ báo cáo<input id="reportDateInput" type="text" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label></div>
+      <div class="upload-actions"><div id="fileList" class="file-list">Chưa chọn ảnh</div><div class="action-buttons"><button id="scanBtn" class="button primary" type="button" disabled>Quét ảnh</button></div></div>
+      <div id="status" class="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="workspace" class="workspace hidden">
+      <div class="section-heading result-heading"><div><span class="step">02</span><h2>Chọn dữ liệu lên bảng</h2></div><span class="subtle">Có thể sửa nội dung nhận dạng trước khi tải Excel</span></div>
+      <div class="stats"><div class="stat"><span>Ngành hàng</span><strong id="statCategories">0</strong></div><div class="stat"><span>Nhân viên</span><strong id="statEmployees">0</strong></div><div class="stat"><span>Dòng cần kiểm tra</span><strong id="statIssues">0</strong></div><div class="stat"><span>Ngành chưa mở chi tiết</span><strong id="statCollapsed">0</strong></div></div>
+      <div class="metadata"><label>Kỳ báo cáo<input id="periodInput" type="text" placeholder="Tháng 11/2026"></label><label>Thời điểm chụp ảnh nguồn<input id="capturedInput" type="text" placeholder="26/11/2026"></label></div>
+      <div class="work-grid">
+        <aside class="filters">
+          <div class="filter-section"><div class="filter-title"><h3>Ngành hàng</h3><button type="button" class="link-button" data-action="all-categories">Chọn tất cả</button></div><input id="categorySearch" class="search" type="search" placeholder="Tìm ngành hàng"><div id="categoryList" class="check-list"></div></div>
+          <div class="filter-section"><div class="filter-title"><h3>Nhân viên</h3><button type="button" class="link-button" data-action="all-employees">Chọn tất cả</button></div><input id="employeeSearch" class="search" type="search" placeholder="Tìm nhân viên / mã NV"><div id="employeeList" class="check-list"></div></div>
+          <div class="filter-section"><div class="filter-title"><h3>Chỉ số xuất Excel</h3></div><div class="metric-list"><label><input type="checkbox" class="metric" value="target" checked> Target</label><label><input type="checkbox" class="metric" value="actual" checked> Lũy kế</label><label><input type="checkbox" class="metric" value="projected" checked disabled> Hoàn thành dự kiến</label></div></div>
+          <div class="filter-section"><div class="filter-title"><h3>Màu hoàn thành dự kiến</h3></div><div class="color-groups"><div class="color-group"><strong>Từ 100% trở lên</strong><label>Nền <input type="color" data-color="greenFill" value="#eaf7ef"></label><label>Chữ <input type="color" data-color="greenText" value="#00a65a"></label></div><div class="color-group"><strong>Dưới 100%</strong><label>Nền <input type="color" data-color="redFill" value="#fdebec"></label><label>Chữ <input type="color" data-color="redText" value="#e00000"></label></div></div></div>
+          <label class="shop-option"><input id="includeShop" type="checkbox" checked> Thêm cột tổng cửa hàng</label>
+        </aside>
+        <section class="results">
+          <div class="results-header"><div><h3>Bảng theo dõi</h3><p id="selectionNote">Các số liệu được lấy từ ảnh đã quét</p></div><div class="action-buttons report-buttons"><button id="exportBtn" class="button primary" type="button">Tải Excel</button><button id="imageBtn" class="button secondary" type="button">Tải ảnh</button></div></div>
+          <div class="tabs"><button id="previewTab" class="tab active" type="button">Xem trước</button><button id="editTab" class="tab" type="button">Kiểm tra & sửa OCR <span id="issueBadge" class="issue-badge"></span></button></div>
+          <div id="previewPanel" class="panel"><div id="previewWrap" class="table-scroll"></div><p id="collapsedNote" class="notice hidden"></p></div>
+          <div id="editPanel" class="panel hidden"><div class="editor-intro">Sửa ô số, tên ngành hoặc tên nhân viên khi ảnh bị watermark che khuất. Ô trống sẽ được để trống trong Excel.</div><div class="table-scroll"><table class="edit-table"><thead><tr><th>Ngành hàng</th><th>Nhân viên</th><th>Target</th><th>Lũy kế</th><th>Hoàn thành dự kiến (%)</th><th>Kiểm tra</th></tr></thead><tbody id="editBody"></tbody></table></div><div class="add-row"><h4>Thêm dòng thủ công</h4><div class="add-fields"><select id="addCategory"></select><input id="addEmployeeId" placeholder="Mã NV"><input id="addEmployeeName" placeholder="Tên nhân viên"><input id="addTarget" type="number" step="any" placeholder="Target"><input id="addActual" type="number" step="any" placeholder="Lũy kế"><input id="addProjected" type="number" step="any" placeholder="Dự kiến %"><button id="addRowBtn" type="button" class="button secondary">Thêm dòng</button></div></div></div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
