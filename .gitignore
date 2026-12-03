@@ -13,3 +13,6 @@ portable/payload.zip
 /ocr-data/
 /dist/
 /.vercel/
+
+.vercel
+.env*

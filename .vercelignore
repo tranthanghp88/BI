@@ -1,0 +1,9 @@
+1.png
+2.jpg
+ocr-data/
+outputs/
+dist/
+portable/
+node_modules/
+*.xlsx
+*.log
