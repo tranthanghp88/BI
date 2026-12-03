@@ -4,6 +4,7 @@
   "private": true,
   "description": "BI - Sức khỏe siêu thị: quét ảnh thi đua và xuất Excel KPI nhân viên",
   "scripts": {
+    "build:web": "node build-web.cjs",
     "postinstall": "node prepare-ocr.cjs",
     "start": "node server.js",
     "dev": "node server.js",
@@ -18,5 +19,8 @@
   },
   "overrides": {
     "uuid": "^11.1.1"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
   }
 }

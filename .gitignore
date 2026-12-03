@@ -11,3 +11,5 @@ portable/payload.zip
 /1.png
 /2.jpg
 /ocr-data/
+/dist/
+/.vercel/

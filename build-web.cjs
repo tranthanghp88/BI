@@ -1,0 +1,21 @@
+const { cp, mkdir, readdir, copyFile, readFile, writeFile } = require('node:fs/promises');
+const esbuild = require('esbuild');
+
+async function build() {
+  await cp('public', 'dist', { recursive: true });
+  await mkdir('dist/ocr', { recursive: true });
+  for (const name of await readdir('node_modules/tesseract.js-core')) {
+    if (name.endsWith('.wasm') || name.endsWith('.wasm.js')) {
+      await copyFile(`node_modules/tesseract.js-core/${name}`, `dist/ocr/${name}`);
+    }
+  }
+  await copyFile('node_modules/tesseract.js/dist/worker.min.js', 'dist/ocr/worker.min.js');
+  for (const language of ['eng', 'vie']) {
+    await copyFile(`node_modules/@tesseract.js-data/${language}/4.0.0/${language}.traineddata.gz`, `dist/ocr/${language}.traineddata.gz`);
+  }
+  await esbuild.build({ entryPoints: ['src/web-entry.js'], bundle: true, platform: 'browser', minify: true, outfile: 'dist/web.js' });
+  const html = await readFile('public/index.html', 'utf8');
+  await writeFile('dist/index.html', html.replace('<script src="/app.js"', '<script src="/web.js" defer></script>\n  <script src="/app.js"'));
+}
+
+build().catch(error => { console.error(error); process.exitCode = 1; });

@@ -165,6 +165,12 @@ async function fileToDataUrl(file) {
   });
 }
 
+async function postReport(url, input) {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+  if (!response.ok) throw new Error((await response.json()).error || 'Không xử lý được báo cáo.');
+  return response;
+}
+
 async function scan() {
   if (!files.length) return;
   const typedShop = $('shopInput').value.trim();
@@ -173,10 +179,13 @@ async function scan() {
   $('scanBtn').disabled = true;
   setStatus('Đang đọc ảnh và nhận dạng dữ liệu. Ảnh dài có thể mất khoảng một phút...');
   try {
-    const images = await Promise.all(files.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
-    const response = await fetch('/api/scan', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ images }) });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error || 'Không đọc được ảnh.');
+    let result;
+    if (globalThis.BIWeb) {
+      result = await BIWeb.scan(files);
+    } else {
+      const images = await Promise.all(files.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
+      result = await (await postReport('/api/scan', { images })).json();
+    }
     data = result;
     data.metadata.shop = typedShop || data.metadata.shop;
     data.metadata.reportDate = reportDate;
@@ -243,9 +252,15 @@ async function exportReport(asImage = false) {
   data.metadata.reportDate = reportDate;
   $('imageBtn').disabled = $('exportBtn').disabled = true;
   try {
-    const response = await fetch(asImage ? '/api/export-image' : '/api/export', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ data, colors, categoryIds: [...selectedCategories], employeeIds: [...selectedEmployees], metricKeys: selectedMetrics(), includeShop: $('includeShop').checked }) });
-    if (!response.ok) throw new Error((await response.json()).error || 'Không xuất được Excel.');
-    const blob = asImage ? await renderWorkbookImage(await response.json()) : await response.blob();
+    const input = { data, colors, categoryIds: [...selectedCategories], employeeIds: [...selectedEmployees], metricKeys: selectedMetrics(), includeShop: $('includeShop').checked };
+    let output;
+    if (globalThis.BIWeb) {
+      output = await BIWeb.export(input, asImage);
+    } else {
+      const response = await postReport(asImage ? '/api/export-image' : '/api/export', input);
+      output = await (asImage ? response.json() : response.blob());
+    }
+    const blob = asImage ? await renderWorkbookImage(output) : output;
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     const period = ($('periodInput').value.trim() || 'chưa xác định').replace(/^tháng\s+/i, '');

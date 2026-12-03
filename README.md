@@ -4,6 +4,8 @@
 
 ## Chạy ứng dụng
 
+**Bản web trên Vercel:** import repo và giữ cấu hình trong `vercel.json`. Lệnh `npm run build:web` tạo site tĩnh trong `dist`. Trình duyệt tải bộ OCR tiếng Việt và tiếng Anh ở lần quét đầu, rồi xử lý ảnh và tạo Excel/PNG trên thiết bị. Bảng gần nhất được lưu riêng theo trình duyệt và địa chỉ web.
+
 **Bản desktop Windows 64-bit:** nhấp đúp `outputs\BI-Suc-khoe-sieu-thi-Desktop-62117.exe`. App chạy trong cửa sổ riêng và dùng Microsoft Edge WebView2 Runtime của Windows để hiển thị giao diện. Lần mở đầu, app giải nén bộ chạy vào `%LOCALAPPDATA%\BI-Suc-khoe-sieu-thi\Runtime`. Các lần sau dùng lại bộ chạy đó. Đóng cửa sổ để thoát. Hãy đóng bản desktop cũ trước khi mở bản mới.
 
 **Cách dễ nhất:** nhấp đúp `Mo_BI_Suc_khoe_sieu_thi.cmd` trong `C:\BI`. App sẽ tự mở trên trình duyệt. Giữ cửa sổ lệnh mở trong lúc sử dụng; đóng cửa sổ khi dùng xong.

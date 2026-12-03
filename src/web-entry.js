@@ -1,0 +1,65 @@
+const { createWorker, PSM } = require('tesseract.js');
+const { parseScreenshot, mergeScans, parseNumber, recordIssues } = require('./parser');
+const { createWorkbook } = require('./export');
+const { imageLayout } = require('./image-layout');
+
+let workerPromise;
+
+function worker() {
+  workerPromise ||= createWorker(['vie', 'eng'], 1, {
+    workerPath: '/ocr/worker.min.js',
+    corePath: '/ocr',
+    langPath: '/ocr',
+    workerBlobURL: false,
+  }).catch(error => { workerPromise = undefined; throw error; });
+  return workerPromise;
+}
+
+async function scan(files) {
+  if (!files.length || files.length > 10) throw new Error('Hãy chọn từ 1 đến 10 ảnh.');
+  const ocr = await worker();
+  const scans = [];
+  for (const file of files) {
+    if (file.size > 12 * 1024 * 1024) throw new Error(`${file.name} vượt quá 12 MB.`);
+    const bitmap = await createImageBitmap(file);
+    try {
+      await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+      const result = await ocr.recognize(file, {}, { tsv: true });
+      const data = parseScreenshot(result.data.tsv, bitmap.width);
+      if (!data.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${file.name}.`);
+      for (const record of data.records) {
+        if (record.issues.includes('Kiểm tra số OCR')) {
+          const corrected = { ...record };
+          for (const [field, start] of [['actual', 0.335], ['target', 0.462]]) {
+            const left = Math.round(bitmap.width * start);
+            const top = Math.max(0, record.sourceTop - 21);
+            const width = Math.round(bitmap.width * 0.12);
+            const height = Math.min(72, bitmap.height - top);
+            const crop = document.createElement('canvas');
+            crop.width = width * 4;
+            crop.height = height * 4;
+            crop.getContext('2d').drawImage(bitmap, left, top, width, height, 0, 0, crop.width, crop.height);
+            const value = parseNumber((await ocr.recognize(crop, { tessedit_pageseg_mode: PSM.SINGLE_LINE })).data.text);
+            if (value !== null) corrected[field] = value;
+          }
+          const category = data.categories.find(item => item.id === record.categoryId);
+          corrected.issues = recordIssues(corrected, category);
+          if (corrected.issues.length < record.issues.length) Object.assign(record, corrected);
+        }
+        delete record.sourceTop;
+      }
+      scans.push(data);
+    } finally {
+      bitmap.close();
+    }
+  }
+  return mergeScans(scans);
+}
+
+globalThis.BIWeb = {
+  scan,
+  async export(input, asImage) {
+    const bytes = await createWorkbook(input);
+    return asImage ? imageLayout(bytes) : new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  },
+};
