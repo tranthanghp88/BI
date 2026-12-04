@@ -6,27 +6,35 @@
   let user;
   let offset = 0;
   let generation = 0;
-  let listOwner;
 
-  function status(message, error = false) {
-    get('accountStatus').textContent = message;
-    get('accountStatus').classList.toggle('error', error);
+  function status(message, error = false, id = 'accountStatus') {
+    get(id).textContent = message;
+    get(id).classList.toggle('error', error);
   }
 
   function show(id, visible) {
     get(id).classList.toggle('hidden', !visible);
   }
 
+  function showHistory(visible) {
+    get('historyBtn').setAttribute('aria-expanded', String(visible));
+    show('historyPanel', visible);
+    if (!visible) status('', false, 'historyStatus');
+  }
+
   function showAccount(session) {
     const previous = user?.id;
     user = session?.user;
     show('loginForm', !user);
-    show('historyPanel', Boolean(user));
+    show('logoutBtn', Boolean(user));
+    show('historyBtn', Boolean(user));
     show('saveHistoryBtn', Boolean(user));
-    get('accountTitle').textContent = user ? `Tài khoản ${user.email?.split('@')[0] || ''} · Lịch sử` : 'Đăng nhập và lịch sử';
+    get('accountTitle').textContent = user ? `Tài khoản ${user.email?.split('@')[0] || ''}` : 'Đăng nhập';
     if (previous && previous !== user?.id) {
       generation++;
-      listOwner = null;
+      showHistory(false);
+      status('', false, 'saveHistoryStatus');
+      show('moreHistoryBtn', false);
       get('historyList').replaceChildren();
       BIReportSession.closeCloudReport();
     }
@@ -43,12 +51,12 @@
       if (error) throw error;
       if (!data) {
         await listReports(true);
-        return status('Báo cáo đã hết hạn hoặc không còn truy cập được.', true);
+        return status('Báo cáo đã hết hạn hoặc không còn truy cập được.', true, 'historyStatus');
       }
       BIReportSession.open(data.snapshot);
-      status('Đã mở báo cáo đã lưu.');
+      status('Đã mở báo cáo đã lưu.', false, 'historyStatus');
     } catch (error) {
-      status(error.message || 'Không mở được báo cáo.', true);
+      if (owner === user?.id) status(error.message || 'Không mở được báo cáo.', true, 'historyStatus');
     } finally {
       button.disabled = false;
     }
@@ -85,11 +93,10 @@
         list.append(row);
       }
       offset = start + Math.min(data.length, pageSize);
-      listOwner = owner;
       show('moreHistoryBtn', data.length > pageSize);
-      status('');
+      status('', false, 'historyStatus');
     } catch {
-      if (request === generation) status('Không tải được lịch sử. Hãy kiểm tra kết nối rồi mở lại mục Lịch sử.', true);
+      if (request === generation) status('Không tải được lịch sử. Hãy kiểm tra kết nối rồi mở lại mục Lịch sử.', true, 'historyStatus');
     } finally {
       if (request === generation) get('moreHistoryBtn').disabled = false;
     }
@@ -108,7 +115,9 @@
       });
       if (error) throw error;
       showAccount(data.session);
-      await listReports(true);
+      status('');
+      get('accountPanel').open = false;
+      get('accountTitle').focus();
     } catch (error) {
       status(error.status === 429 ? 'Có quá nhiều lần đăng nhập. Hãy thử lại sau.' : 'Đăng nhập không thành công. Kiểm tra mã nhân viên, mật khẩu và kết nối.', true);
     } finally {
@@ -121,19 +130,18 @@
     if (!user) return;
     const owner = user.id;
     get('saveHistoryBtn').disabled = true;
-    get('accountPanel').open = true;
     try {
       const snapshot = BIReportSession.snapshot();
       if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 950_000) throw new Error('Báo cáo quá lớn để lưu. Hãy giảm số ngành hàng hoặc nhân viên đã chọn.');
       const { shop, period, reportDate } = snapshot.data.metadata;
-      status('Đang lưu bảng KPI…');
+      status('Đang lưu bảng KPI…', false, 'saveHistoryStatus');
       const { error } = await client.from(table).insert({ shop, period, report_date: reportDate, snapshot });
       if (error) throw new Error('Không lưu được báo cáo. Hãy kiểm tra kết nối và thử lại.');
       if (owner !== user?.id) return;
-      await listReports(true);
-      if (owner === user?.id) status('Đã lưu báo cáo trong 30 ngày.');
+      if (get('historyBtn').getAttribute('aria-expanded') === 'true') await listReports(true);
+      if (owner === user?.id) status('Đã lưu báo cáo trong 30 ngày.', false, 'saveHistoryStatus');
     } catch (error) {
-      status(error.message, true);
+      if (owner === user?.id) status(error.message, true, 'saveHistoryStatus');
     } finally {
       get('saveHistoryBtn').disabled = false;
     }
@@ -162,15 +170,17 @@
       status('Đã đăng xuất.');
     });
     get('moreHistoryBtn').addEventListener('click', () => listReports(false));
-    get('accountPanel').addEventListener('toggle', () => {
-      if (get('accountPanel').open && user) listReports(true);
+    get('historyBtn').addEventListener('click', () => {
+      if (!user) return;
+      const opening = get('historyBtn').getAttribute('aria-expanded') === 'false';
+      showHistory(opening);
+      if (opening) listReports(true);
+      else generation++;
     });
     client.auth.onAuthStateChange((event, session) => {
       showAccount(session);
-      if (session && listOwner !== session.user.id && get('accountPanel').open && event !== 'SIGNED_IN') {
-        setTimeout(() => listReports(true), 0);
-      } else if (!session && event === 'INITIAL_SESSION') {
-        status('Dùng mã nhân viên để đăng nhập. Khách vẫn có thể quét và xuất báo cáo.');
+      if (event === 'INITIAL_SESSION') {
+        status(session ? '' : 'Dùng mã nhân viên để đăng nhập. Khách vẫn có thể quét và xuất báo cáo.');
       }
     });
   }

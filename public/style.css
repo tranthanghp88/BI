@@ -133,10 +133,20 @@ button { cursor: pointer; }
 }
 .brand-icon { width: 36px; height: 36px; flex: none; }
 .report-buttons { flex-wrap: wrap; }
-.account-panel { margin-bottom: 18px; }
-.account-panel summary { cursor: pointer; }
-#loginForm { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.top-actions { display: flex; align-items: center; gap: 16px; }
+.account-panel { position: relative; }
+.account-panel summary { cursor: pointer; list-style: none; font-size: 13px; }
+.account-panel summary::-webkit-details-marker { display: none; }
+.account-menu { position: absolute; z-index: 10; right: 0; top: calc(100% + 10px); width: min(320px, calc(100vw - 32px)); color: #172232; }
+#loginForm { grid-template-columns: 1fr; margin-top: 0; }
+.scan-buttons { flex-wrap: wrap; gap: 8px; }
+#historyPanel { margin-top: 16px; border-top: 1px solid #e1e6ec; }
+#historyPanel p { color: #68778b; font-size: 13px; }
 .history-list { list-style: none; padding: 0; }
 .history-list li { border-top: 1px solid #e1e6ec; padding: 8px 0; }
 .history-list button { text-align: left; white-space: normal; }
-@media (max-width: 620px) { #loginForm { grid-template-columns: 1fr; } }
+@media (max-width: 620px) {
+  .topbar { min-height: 66px; height: auto; padding: 10px 12px; gap: 8px; }
+  .brand { font-size: 12px; }
+  .account-panel summary { padding: 9px; }
+}
