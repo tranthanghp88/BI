@@ -5,13 +5,14 @@ const { imageLayout } = require('./image-layout');
 
 let workerPromise;
 
-function nameCrop(bitmap, box) {
+function nameCrop(bitmap, box, nativeSize) {
   const canvas = document.createElement('canvas');
-  canvas.width = box.width * 4;
-  canvas.height = box.height * 4;
+  canvas.width = box.width * (nativeSize ? 1 : 4);
+  canvas.height = box.height * (nativeSize ? 1 : 4);
   const context = canvas.getContext('2d');
   context.imageSmoothingQuality = 'high';
   context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+  if (nativeSize) return canvas;
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 0; i < pixels.data.length; i += 4) {
     const light = pixels.data[i] * 0.2126 + pixels.data[i + 1] * 0.7152 + pixels.data[i + 2] * 0.0722;
@@ -42,7 +43,7 @@ async function scan(files) {
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
       const result = await ocr.recognize(file, {}, { tsv: true });
       const data = parseScreenshot(result.data.tsv, bitmap.width);
-      await refineMobileNames(data, ocr, box => nameCrop(bitmap, box));
+      await refineMobileNames(data, ocr, (box, nativeSize) => nameCrop(bitmap, box, nativeSize));
       if (!data.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${file.name}.`);
       for (const record of data.records) {
         if (record.issues.includes('Kiểm tra số OCR')) {

@@ -101,6 +101,7 @@ function parseMobileTable(lines, width) {
       .sort((a, b) => a.left - b.left).map(line => line.text).join(''));
     const actual = read(0.35, 0.494, parseNumber);
     const target = read(0.494, 0.645, parseNumber);
+    const completion = read(0.645, 0.76, parsePercent);
     const projected = read(0.76, 0.875, parsePercent);
     const heading = text(0.07, 0.10).map(line => line.text).join(' ')
       .replace(/\s+\[?(?:DT|ĐT|SL|pr|bt|br|bor|or)\]?$/i, '')
@@ -128,10 +129,19 @@ function parseMobileTable(lines, width) {
     const topEdge = nameLines[0].top - Math.round(width * 0.008);
     const nameBox = { left, top: topEdge, width: Math.ceil(Math.max(...nameLines.map(line => line.right)) - left + width * 0.01),
       height: Math.floor(idLine.top - width * 0.006 - topEdge) };
-    employees.set(id, { id, name, nameBox });
+    const nameRows = nameLines.map(line => ({
+      text: line.text,
+      box: { left, top: line.top - Math.round(width * 0.008),
+        width: Math.min(Math.round(width * 0.22), Math.floor(width * 0.344) - left),
+        height: Math.round(width * 0.031) },
+    }));
+    employees.set(id, { id, name, nameBox, nameRows });
     category.hasDetails = true;
     const record = { categoryId: category.id, employeeId: id, actual, target, projected };
     record.issues = recordIssues(record, category).filter(issue => issue !== 'Kiểm tra số OCR');
+    if (completion !== null && actual !== null && target > 0 && Math.abs(actual / target * 100 - completion) > 0.75) {
+      record.issues.push('Kiểm tra lũy kế hoặc target');
+    }
     records.push(record);
   });
   return categories.size ? { metadata, categories: [...categories.values()], employees: [...employees.values()], records } : null;
@@ -143,13 +153,27 @@ async function refineMobileNames(scan, ocr, crop) {
   await ocr.reinitialize('vie');
   try {
     for (const employee of employees) {
-      const image = await crop(employee.nameBox);
+      const image = await crop(employee.nameBox, false);
       const result = await ocr.recognize(image, { tessedit_pageseg_mode: '6' });
       const name = result.data.text.trim().replace(/\s+/g, ' ');
       const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase();
       const accents = value => value.normalize('NFD').match(/\p{M}/gu)?.length || 0;
       if (normalize(name) === normalize(employee.name) && accents(name) >= accents(employee.name)) employee.name = name;
+      if (employee.nameRows?.length > 1) {
+        const pieces = [];
+        for (const row of employee.nameRows) {
+          const line = await ocr.recognize(await crop(row.box, true), { tessedit_pageseg_mode: '7' });
+          const text = line.data.text.trim().replace(/\s+/g, ' ');
+          pieces.push(line.data.confidence >= 80 && normalize(text) === normalize(row.text) ? text : row.text);
+        }
+        const alternative = pieces.join(' ');
+        if (alternative !== employee.name && normalize(alternative) === normalize(employee.name) && accents(alternative) >= accents(employee.name)) {
+          employee.name = alternative;
+          employee.reviewName = true;
+        }
+      }
       delete employee.nameBox;
+      delete employee.nameRows;
     }
   } finally {
     await ocr.reinitialize(['vie', 'eng']);
