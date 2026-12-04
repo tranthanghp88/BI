@@ -18,7 +18,7 @@
       <div class="section-heading"><div><span class="step">01</span><h2>Nạp ảnh báo cáo</h2></div><span class="subtle">Có thể chọn nhiều ảnh chụp các phần của bảng</span></div>
       <label class="dropzone" id="dropzone" for="imageInput"><span class="upload-icon">↑</span><strong>Kéo thả ảnh vào đây hoặc bấm để chọn</strong><span>PNG, JPG, WebP. Tối đa 10 ảnh, mỗi ảnh 12 MB.</span><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
       <div class="report-controls"><label>Tên siêu thị (nhập tay)<input id="shopInput" type="text" placeholder="Ví dụ: Siêu thị 507 - 221 Lạch Tray"></label><label>Ngày đổ báo cáo<input id="reportDateInput" type="text" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label></div>
-      <div class="upload-actions"><div id="fileList" class="file-list">Chưa chọn ảnh</div><div class="action-buttons"><button id="scanBtn" class="button primary" type="button" disabled>Quét ảnh</button></div></div>
+      <div class="upload-actions"><div id="fileList" class="file-list" aria-live="polite">Chưa chọn ảnh</div><div class="action-buttons"><button id="resetBtn" class="button secondary" type="button" title="Xóa dữ liệu phiên quét và về màn hình ban đầu">Làm mới</button><button id="scanBtn" class="button primary" type="button" disabled>Quét ảnh</button></div></div>
       <div id="status" class="status" role="status" aria-live="polite"></div>
     </section>
 

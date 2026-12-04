@@ -8,6 +8,7 @@ let selectedEmployees = new Set();
 let colors = { ...DEFAULT_COLORS };
 let currentTab = 'preview';
 let files = [];
+let scanning = false;
 
 function todayLocalIso() {
   const date = new Date();
@@ -174,18 +175,21 @@ async function postReport(url, input) {
 }
 
 async function scan() {
-  if (!files.length) return;
+  if (!files.length || scanning) return;
   const typedShop = $('shopInput').value.trim();
   const reportDate = readReportDate();
   if (!reportDate) return setStatus('Nhập ngày hợp lệ theo định dạng dd/mm/yyyy.', true);
+  const batch = [...files];
+  scanning = true;
   $('scanBtn').disabled = true;
-  setStatus('Đang đọc ảnh và nhận dạng dữ liệu. Ảnh dài có thể mất khoảng một phút...');
+  $('imageInput').disabled = true;
+  setStatus(`Đang quét ${batch.length} ảnh. Ảnh dài có thể mất khoảng một phút...`);
   try {
     let result;
     if (globalThis.BIWeb) {
-      result = await BIWeb.scan(files);
+      result = await BIWeb.scan(batch);
     } else {
-      const images = await Promise.all(files.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
+      const images = await Promise.all(batch.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
       result = await (await postReport('/api/scan', { images })).json();
     }
     data = result;
@@ -203,7 +207,11 @@ async function scan() {
     setStatus(`Đã đọc ${data.categories.length} ngành hàng và ${data.records.length} dòng nhân viên. Kiểm tra các ô được đánh dấu trước khi xuất.`);
     $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) { setStatus(error.message, true); }
-  finally { $('scanBtn').disabled = files.length === 0; }
+  finally {
+    scanning = false;
+    $('imageInput').disabled = false;
+    $('scanBtn').disabled = files.length === 0;
+  }
 }
 
 function renderWorkbookImage({ widths, heights, cells }) {
@@ -281,17 +289,38 @@ async function exportReport(asImage = false) {
   finally { $('imageBtn').disabled = $('exportBtn').disabled = false; }
 }
 
-$('imageInput').addEventListener('change', event => {
-  files = [...event.target.files];
-  $('fileList').textContent = files.length ? files.map(file => file.name).join(', ') : 'Chưa chọn ảnh';
+function addImages(incoming) {
+  if (scanning) return;
+  const key = file => JSON.stringify([file.name, file.size, file.lastModified]);
+  const next = new Map(files.map(file => [key(file), file]));
+  for (const file of incoming) {
+    if (!/\.(png|jpe?g|webp)$/i.test(file.name)) return setStatus('Hãy chọn ảnh PNG, JPG hoặc WebP.', true);
+    if (file.size > 12 * 1024 * 1024) return setStatus(`Ảnh ${file.name} vượt quá 12 MB.`, true);
+    next.set(key(file), file);
+  }
+  if (next.size > 10) return setStatus('Bạn có thể quét tối đa 10 ảnh mỗi lần.', true);
+  files = [...next.values()];
+  $('fileList').textContent = files.length ? `${files.length} ảnh: ${files.map(file => file.name).join(', ')}` : 'Chưa chọn ảnh';
   $('scanBtn').disabled = !files.length;
+  if (incoming.length) setStatus('');
+}
+
+$('imageInput').addEventListener('change', event => {
+  addImages([...event.target.files]);
+  event.target.value = '';
 });
 for (const eventName of ['dragenter', 'dragover']) $('dropzone').addEventListener(eventName, event => { event.preventDefault(); $('dropzone').classList.add('dragging'); });
 for (const eventName of ['dragleave', 'drop']) $('dropzone').addEventListener(eventName, event => { event.preventDefault(); $('dropzone').classList.remove('dragging'); });
 $('dropzone').addEventListener('drop', event => {
-  files = [...event.dataTransfer.files].filter(file => file.type.startsWith('image/'));
-  $('fileList').textContent = files.length ? files.map(file => file.name).join(', ') : 'Chưa chọn ảnh';
-  $('scanBtn').disabled = !files.length;
+  addImages([...event.dataTransfer.files]);
+});
+$('resetBtn').addEventListener('click', () => {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    window.location.reload();
+  } catch {
+    setStatus('Không xóa được phiên đã lưu. Hãy kiểm tra quyền lưu trữ của trình duyệt.', true);
+  }
 });
 $('scanBtn').addEventListener('click', scan);
 $('exportBtn').addEventListener('click', () => exportReport());
