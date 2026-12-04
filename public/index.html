@@ -6,6 +6,7 @@
   <title>BI - Sức khỏe siêu thị (By Trần Văn Thắng - 62117)</title>
   <link rel="stylesheet" href="/style.css">
   <script src="/app.js" defer></script>
+  <script src="/account.js" defer></script>
 </head>
 <body>
   <header class="topbar"><div class="brand"><img class="brand-icon" src="/bi.ico" alt=""><span>BI - Sức khỏe siêu thị (By Trần Văn Thắng - 62117)</span></div><span class="top-note">Báo cáo thi đua ngành hàng</span></header>
@@ -13,6 +14,24 @@
     <section class="intro">
       <div><h1>Quản lý thi đua</h1><p class="intro-copy">Quét ảnh, kiểm tra số liệu, chọn ngành hàng và nhân viên, rồi tải bảng theo mẫu.</p></div>
     </section>
+
+    <details id="accountPanel" class="upload-card account-panel">
+      <summary><strong id="accountTitle">Đăng nhập và lịch sử</strong></summary>
+      <form id="loginForm" class="report-controls hidden">
+        <label>Mã nhân viên<input id="accountUser" name="username" type="text" inputmode="numeric" pattern="[0-9]{4,7}" autocomplete="username" required></label>
+        <label>Mật khẩu<input id="accountPassword" name="password" type="password" autocomplete="current-password" required></label>
+        <button id="loginBtn" class="button primary" type="submit">Đăng nhập</button>
+      </form>
+      <div id="historyPanel" class="hidden">
+        <div class="upload-actions">
+          <p>Chỉ lưu bảng KPI bạn chọn lưu. Báo cáo hết hạn sau 30 ngày.</p>
+          <button id="logoutBtn" class="button secondary" type="button">Đăng xuất</button>
+        </div>
+        <ul id="historyList" class="history-list"></ul>
+        <button id="moreHistoryBtn" class="button secondary hidden" type="button">Xem thêm</button>
+      </div>
+      <p id="accountStatus" class="status" role="status" aria-live="polite">Đang kiểm tra kết nối tài khoản…</p>
+    </details>
 
     <section class="upload-card">
       <div class="section-heading"><div><span class="step">01</span><h2>Nạp ảnh báo cáo</h2></div><span class="subtle">Có thể chọn nhiều ảnh chụp các phần của bảng</span></div>
@@ -35,7 +54,7 @@
           <label class="shop-option"><input id="includeShop" type="checkbox" checked> Thêm cột tổng cửa hàng</label>
         </aside>
         <section class="results">
-          <div class="results-header"><div><h3>Bảng theo dõi</h3><p id="selectionNote">Các số liệu được lấy từ ảnh đã quét</p></div><div class="action-buttons report-buttons"><button id="exportBtn" class="button primary" type="button">Tải Excel</button><button id="imageBtn" class="button secondary" type="button">Tải ảnh</button></div></div>
+          <div class="results-header"><div><h3>Bảng theo dõi</h3><p id="selectionNote">Các số liệu được lấy từ ảnh đã quét</p></div><div class="action-buttons report-buttons"><button id="saveHistoryBtn" class="button secondary hidden" type="button">Lưu báo cáo</button><button id="exportBtn" class="button primary" type="button">Tải Excel</button><button id="imageBtn" class="button secondary" type="button">Tải ảnh</button></div></div>
           <div class="tabs"><button id="previewTab" class="tab active" type="button">Xem trước</button><button id="editTab" class="tab" type="button">Kiểm tra & sửa OCR <span id="issueBadge" class="issue-badge"></span></button></div>
           <div id="previewPanel" class="panel"><div id="previewWrap" class="table-scroll"></div><p id="collapsedNote" class="notice hidden"></p></div>
           <div id="editPanel" class="panel hidden"><div class="editor-intro">Sửa ô số, tên ngành hoặc tên nhân viên khi ảnh bị watermark che khuất. Ô trống sẽ được để trống trong Excel.</div><div class="table-scroll"><table class="edit-table"><thead><tr><th>Ngành hàng</th><th>Nhân viên</th><th>Target</th><th>Lũy kế</th><th>Hoàn thành dự kiến (%)</th><th>Kiểm tra</th></tr></thead><tbody id="editBody"></tbody></table></div><div class="add-row"><h4>Thêm dòng thủ công</h4><div class="add-fields"><select id="addCategory"></select><input id="addEmployeeId" placeholder="Mã NV"><input id="addEmployeeName" placeholder="Tên nhân viên"><input id="addTarget" type="number" step="any" placeholder="Target"><input id="addActual" type="number" step="any" placeholder="Lũy kế"><input id="addProjected" type="number" step="any" placeholder="Dự kiến %"><button id="addRowBtn" type="button" class="button secondary">Thêm dòng</button></div></div></div>

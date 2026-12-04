@@ -133,3 +133,10 @@ button { cursor: pointer; }
 }
 .brand-icon { width: 36px; height: 36px; flex: none; }
 .report-buttons { flex-wrap: wrap; }
+.account-panel { margin-bottom: 18px; }
+.account-panel summary { cursor: pointer; }
+#loginForm { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.history-list { list-style: none; padding: 0; }
+.history-list li { border-top: 1px solid #e1e6ec; padding: 8px 0; }
+.history-list button { text-align: left; white-space: normal; }
+@media (max-width: 620px) { #loginForm { grid-template-columns: 1fr; } }

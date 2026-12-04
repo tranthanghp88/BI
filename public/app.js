@@ -9,6 +9,7 @@ let colors = { ...DEFAULT_COLORS };
 let currentTab = 'preview';
 let files = [];
 let scanning = false;
+let cloudReportOpen = false;
 
 function todayLocalIso() {
   const date = new Date();
@@ -36,7 +37,7 @@ function escapeHtml(value) {
 }
 
 function save() {
-  if (!data) return;
+  if (!data || cloudReportOpen) return;
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, colors, employeeNames: [...employeeNames], selectedCategories: [...selectedCategories], selectedEmployees: [...selectedEmployees] })); }
   catch { /* A large scan can exceed browser storage; the current session still works. */ }
 }
@@ -191,6 +192,7 @@ async function scan() {
       const images = await Promise.all(batch.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
       result = await (await postReport('/api/scan', { images })).json();
     }
+    cloudReportOpen = false;
     data = result;
     for (const employee of data.employees) {
       if (employeeNames.has(employee.id)) {
@@ -421,3 +423,49 @@ try {
   }
 } catch { /* Ignore invalid browser storage. */ }
 if (!data) $('reportDateInput').value = displayDate(todayLocalIso());
+
+globalThis.BIReportSession = {
+  snapshot() {
+    if (!data || scanning) throw new Error('Hãy quét xong ảnh trước khi lưu báo cáo.');
+    const reportDate = readReportDate();
+    if (!reportDate) throw new Error('Nhập ngày hợp lệ theo định dạng dd/mm/yyyy.');
+    const categories = data.categories.filter(item => selectedCategories.has(item.id));
+    const employees = data.employees.filter(item => selectedEmployees.has(item.id));
+    const includeShop = $('includeShop').checked;
+    if (!categories.length || (!employees.length && !includeShop)) throw new Error('Chọn ngành hàng và cột cần lưu báo cáo.');
+    return {
+      version: 1,
+      data: {
+        metadata: { ...data.metadata, shop: $('shopInput').value.trim() || 'Chưa đặt tên', period: $('periodInput').value.trim(), reportDate },
+        categories,
+        employees,
+        records: data.records.filter(item => selectedCategories.has(item.categoryId) && selectedEmployees.has(item.employeeId)),
+      },
+      colors,
+      metricKeys: selectedMetrics(),
+      includeShop,
+    };
+  },
+  open(snapshot) {
+    if (scanning) throw new Error('Hãy chờ phiên quét hiện tại hoàn tất.');
+    if (snapshot?.version !== 1 || !snapshot.data?.metadata ||
+        !['categories', 'employees', 'records'].every(key => Array.isArray(snapshot.data[key]))) {
+      throw new Error('Không đọc được báo cáo đã lưu.');
+    }
+    cloudReportOpen = true;
+    data = snapshot.data;
+    selectedCategories = new Set(data.categories.map(item => item.id));
+    selectedEmployees = new Set(data.employees.map(item => item.id));
+    colors = Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([key, fallback]) => [key, validColor(snapshot.colors?.[key], fallback)]));
+    $('includeShop').checked = snapshot.includeShop !== false;
+    for (const metric of document.querySelectorAll('.metric')) {
+      metric.checked = metric.value === 'projected' || (snapshot.metricKeys || []).includes(metric.value);
+    }
+    render();
+    setTab('preview');
+    $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
+  },
+  closeCloudReport() {
+    if (cloudReportOpen) window.location.reload();
+  },
+};

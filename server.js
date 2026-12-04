@@ -6,6 +6,7 @@ const { createWorker, PSM } = require('tesseract.js');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./src/parser');
 const { createWorkbook } = require('./src/export');
 const { imageLayout } = require('./src/image-layout');
+const { cloudConfig } = require('./src/cloud-config');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
@@ -109,6 +110,13 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/') return await serveFile(res, 'index.html', 'text/html; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/style.css') return await serveFile(res, 'style.css', 'text/css; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/app.js') return await serveFile(res, 'app.js', 'text/javascript; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/account.js') return await serveFile(res, 'account.js', 'text/javascript; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/bi-cloud.json') return json(res, 200, cloudConfig());
+    if (req.method === 'GET' && url.pathname === '/supabase.js') {
+      const script = await fs.readFile(path.join(ROOT, 'node_modules', '@supabase', 'supabase-js', 'dist', 'umd', 'supabase.js'));
+      res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
+      return res.end(script);
+    }
     if (req.method === 'GET' && url.pathname === '/bi.ico') return await serveFile(res, 'bi.ico', 'image/x-icon');
     if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true });
     if (req.method === 'POST' && url.pathname === '/api/scan') {

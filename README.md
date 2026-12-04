@@ -4,6 +4,8 @@
 
 ## Chạy ứng dụng
 
+**Tài khoản và lịch sử BI:** xem [hướng dẫn thiết lập Supabase](supabase/README.md). Khách vẫn có thể quét và xuất file.
+
 **Bản web trên Vercel:** import repo và giữ cấu hình trong `vercel.json`. Lệnh `npm run build:web` tạo site tĩnh trong `dist`. Trình duyệt tải bộ OCR tiếng Việt và tiếng Anh ở lần quét đầu, rồi xử lý ảnh và tạo Excel/PNG trên thiết bị. Bảng gần nhất được lưu riêng theo trình duyệt và địa chỉ web.
 
 **Bản desktop Windows 64-bit:** nhấp đúp `outputs\BI-Suc-khoe-sieu-thi-Desktop-62117.exe`. App chạy trong cửa sổ riêng và dùng Microsoft Edge WebView2 Runtime của Windows để hiển thị giao diện. Lần mở đầu, app giải nén bộ chạy vào `%LOCALAPPDATA%\BI-Suc-khoe-sieu-thi\Runtime`. Các lần sau dùng lại bộ chạy đó. Đóng cửa sổ để thoát. Hãy đóng bản desktop cũ trước khi mở bản mới.

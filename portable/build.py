@@ -13,7 +13,7 @@ output = root / 'outputs'
 output.mkdir(exist_ok=True)
 archive = here / 'payload.zip'
 target = output / 'BI-Suc-khoe-sieu-thi.exe'
-staged = output / 'BI-Suc-khoe-sieu-thi-Desktop-62117.exe'
+staged = output / 'BI-Suc-khoe-sieu-thi-Desktop-History.exe'
 
 
 def reuse_payload():
@@ -34,6 +34,8 @@ try:
                 if previous:
                     payload.filelist.remove(previous)
                 payload.write(file, relative)
+            sdk = 'node_modules/@supabase/supabase-js/dist/umd/supabase.js'
+            payload.write(root / sdk, sdk)
         if '--reuse' not in sys.argv:
             populate = True
         else:
@@ -53,6 +55,9 @@ try:
                 ):
                     continue
                 payload.write(file, relative.as_posix())
+        config = root / 'bi-cloud.local.json'
+        if config.is_file():
+            payload.write(config, config.name)
     env = {**os.environ, 'GOOS': 'windows', 'GOARCH': 'amd64', 'CGO_ENABLED': '0',
            'GOCACHE': str(here / '.go-cache'), 'GOMODCACHE': str(here / '.go-mod')}
     subprocess.run(['go', 'build', '-ldflags=-s -w -H=windowsgui', '-o',

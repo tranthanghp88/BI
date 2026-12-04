@@ -7,3 +7,4 @@ portable/
 node_modules/
 *.xlsx
 *.log
+bi-cloud.local.json

@@ -16,3 +16,4 @@ portable/payload.zip
 
 .vercel
 .env*
+/bi-cloud.local.json
