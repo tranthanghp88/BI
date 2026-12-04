@@ -75,8 +75,7 @@ function renderList(kind) {
   $(category ? 'categoryList' : 'employeeList').innerHTML = source.filter(item => `${item.id} ${item.label || item.name}`.toLocaleLowerCase('vi').includes(query)).map(item => `
     <label class="check-item ${category && !item.hasDetails ? 'collapsed' : ''}">
       <input type="checkbox" data-kind="${kind}" data-id="${escapeHtml(item.id)}" ${selected.has(item.id) ? 'checked' : ''}>
-      <input class="text-edit${item.reviewName ? ' review-name' : ''}" type="text" title="${item.reviewName ? 'OCR đọc được hai cách viết. Đối chiếu tên với ảnh và bấm để sửa.' : 'Bấm để sửa tên'}" data-edit-kind="${kind}" data-id="${escapeHtml(item.id)}" value="${escapeHtml(category ? item.label : `${item.id} - ${item.name}`)}">
-      ${item.reviewName ? '<span class="review-label">Kiểm tra</span>' : ''}
+      <input class="text-edit" type="text" title="Bấm để sửa tên" data-edit-kind="${kind}" data-id="${escapeHtml(item.id)}" value="${escapeHtml(category ? item.label : `${item.id} - ${item.name}`)}">
     </label>`).join('');
 }
 
