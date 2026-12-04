@@ -39,6 +39,22 @@ test('reads employee rows and keeps collapsed categories', () => {
   assert.equal(data.categories[1].hasDetails, false);
 });
 
+test('reads mobile rows with separate IDs and uses projected completion', () => {
+  const tsv = [
+    line('CHƯƠNG TRÌNH', 62, 268, 1),
+    line('Home Credit', 72, 342, 2),
+    line('139.92', 354, 356, 3), line('1086.9', 464, 356, 4), line('129.7%', 677, 356, 5),
+    line('Phạm Văn', 112, 425, 6), line('Minh', 112, 450, 7), line('id: 90123', 112, 474, 8),
+    line('15.00', 367, 450, 9), line('150.', 484, 450, 10), line('25', 531, 450, 11),
+    line('10%', 602, 450, 12), line('75.5%', 689, 450, 13),
+  ].join('\n');
+  const data = parseScreenshot(tsv, 868);
+  assert.equal(data.employees[0].id, '90123');
+  assert.equal(data.employees[0].name, 'Phạm Văn Minh');
+  assert.equal(data.records[0].target, 150.25);
+  assert.equal(data.records[0].projected, 75.5);
+});
+
 test('merges repeated scans by category and employee', () => {
   const first = parseScreenshot(fixture(), 2126);
   const second = structuredClone(first);

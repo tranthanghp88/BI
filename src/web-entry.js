@@ -1,9 +1,25 @@
 const { createWorker, PSM } = require('tesseract.js');
-const { parseScreenshot, mergeScans, parseNumber, recordIssues } = require('./parser');
+const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./parser');
 const { createWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
 
 let workerPromise;
+
+function nameCrop(bitmap, box) {
+  const canvas = document.createElement('canvas');
+  canvas.width = box.width * 4;
+  canvas.height = box.height * 4;
+  const context = canvas.getContext('2d');
+  context.imageSmoothingQuality = 'high';
+  context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+  const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 0; i < pixels.data.length; i += 4) {
+    const light = pixels.data[i] * 0.2126 + pixels.data[i + 1] * 0.7152 + pixels.data[i + 2] * 0.0722;
+    pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = light >= 175 ? 255 : 0;
+  }
+  context.putImageData(pixels, 0, 0);
+  return canvas;
+}
 
 function worker() {
   workerPromise ||= createWorker(['vie', 'eng'], 1, {
@@ -26,6 +42,7 @@ async function scan(files) {
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
       const result = await ocr.recognize(file, {}, { tsv: true });
       const data = parseScreenshot(result.data.tsv, bitmap.width);
+      await refineMobileNames(data, ocr, box => nameCrop(bitmap, box));
       if (!data.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${file.name}.`);
       for (const record of data.records) {
         if (record.issues.includes('Kiểm tra số OCR')) {

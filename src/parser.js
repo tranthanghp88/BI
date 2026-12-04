@@ -74,8 +74,92 @@ function recordIssues(record, category) {
   return issues;
 }
 
+function parseMobileTable(lines, width) {
+  const header = lines.find(line => line.left < width * 0.35 && /CHƯ[ƠỚ]NG TRÌNH/i.test(line.text));
+  if (!header || !lines.some(line => /^id\s*[:：]?\s*\d{4,7}$/i.test(line.text))) return null;
+  const metadata = { period: '', capturedAt: '', shop: '' };
+  const date = lines.filter(line => line.top < header.top).map(line => line.text).join(' ')
+    .match(/(\d{1,2}:\d{2}:\d{2})\s+(\d{1,2})[/J](\d{1,2})[/J](\d{4})/i);
+  if (date) {
+    metadata.capturedAt = `${date[1]} ${date[2]}/${date[3]}/${date[4]}`;
+    metadata.period = `Tháng ${date[3]}/${date[4]}`;
+  }
+  const rows = [];
+  for (const line of lines) {
+    if (line.top <= header.top + width * 0.06 || line.left < width * 0.35 || line.right > width * 0.87 ||
+        (parseNumber(line.text) === null && parsePercent(line.text) === null)) continue;
+    if (!rows.length || line.top - rows.at(-1) > width * 0.018) rows.push(line.top);
+  }
+  const categories = new Map(), employees = new Map(), records = [];
+  let category;
+  rows.forEach((top, index) => {
+    const lower = index ? Math.max(top - width * 0.062, (rows[index - 1] + top) / 2) : top - width * 0.062;
+    const upper = index + 1 < rows.length ? Math.min(top + width * 0.062, (rows[index + 1] + top) / 2) : top + width * 0.062;
+    const parts = lines.filter(line => line.top > lower && line.top < upper);
+    const text = (min, max) => parts.filter(line => line.left >= width * min && line.left < width * max && line.right <= width * 0.35 && /\p{L}/u.test(line.text));
+    const read = (min, max, parse) => parse(parts.filter(line => Math.abs(line.top - top) < width * 0.018 && line.left >= width * min && line.right <= width * max)
+      .sort((a, b) => a.left - b.left).map(line => line.text).join(''));
+    const actual = read(0.35, 0.494, parseNumber);
+    const target = read(0.494, 0.645, parseNumber);
+    const projected = read(0.76, 0.875, parsePercent);
+    const heading = text(0.07, 0.10).map(line => line.text).join(' ')
+      .replace(/\s+\[?(?:DT|ĐT|SL|pr|bt|br|bor|or)\]?$/i, '')
+      .replace(/HC\)\s*&\s*Ví\s*trả\s*sau/i, 'HC) & Ví trả sau').trim();
+    const shopLines = text(0.10, 0.122).filter(line => !/^(?:DT|ĐT|OT|SL)$/i.test(line.text));
+    if (heading) {
+      const id = heading.toLocaleLowerCase('vi');
+      category = categories.get(id) || { id, label: heading, hasDetails: false };
+      Object.assign(category, { actual, target, projected });
+      categories.set(id, category);
+    } else if (shopLines.length) {
+      if (!metadata.shop) metadata.shop = shopLines.map(line => line.text).join(' ').replace(/\s+/g, ' ');
+      if (category && actual !== null && category.actual === actual && target !== null) {
+        category.target = target;
+      }
+    }
+    const names = text(0.122, 0.33);
+    const idLine = names.find(line => /^id\s*[:：]?\s*\d{4,7}$/i.test(line.text));
+    if (!category || !idLine) return;
+    const id = idLine.text.match(/\d{4,7}/)[0];
+    const nameLines = names.filter(line => line.top < idLine.top);
+    const name = nameLines.map(line => line.text).join(' ');
+    if (!name) return;
+    const left = Math.min(...nameLines.map(line => line.left)) - Math.round(width * 0.007);
+    const topEdge = nameLines[0].top - Math.round(width * 0.008);
+    const nameBox = { left, top: topEdge, width: Math.ceil(Math.max(...nameLines.map(line => line.right)) - left + width * 0.01),
+      height: Math.floor(idLine.top - width * 0.006 - topEdge) };
+    employees.set(id, { id, name, nameBox });
+    category.hasDetails = true;
+    const record = { categoryId: category.id, employeeId: id, actual, target, projected };
+    record.issues = recordIssues(record, category).filter(issue => issue !== 'Kiểm tra số OCR');
+    records.push(record);
+  });
+  return categories.size ? { metadata, categories: [...categories.values()], employees: [...employees.values()], records } : null;
+}
+
+async function refineMobileNames(scan, ocr, crop) {
+  const employees = scan.employees.filter(employee => employee.nameBox);
+  if (!employees.length) return;
+  await ocr.reinitialize('vie');
+  try {
+    for (const employee of employees) {
+      const image = await crop(employee.nameBox);
+      const result = await ocr.recognize(image, { tessedit_pageseg_mode: '6' });
+      const name = result.data.text.trim().replace(/\s+/g, ' ');
+      const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase();
+      const accents = value => value.normalize('NFD').match(/\p{M}/gu)?.length || 0;
+      if (normalize(name) === normalize(employee.name) && accents(name) >= accents(employee.name)) employee.name = name;
+      delete employee.nameBox;
+    }
+  } finally {
+    await ocr.reinitialize(['vie', 'eng']);
+  }
+}
+
 function parseScreenshot(tsv, width) {
   const lines = linesFromTsv(tsv);
+  const mobile = parseMobileTable(lines, width);
+  if (mobile) return mobile;
   const metadata = { period: '', capturedAt: '', shop: '' };
   const categories = [];
   const employees = [];
@@ -157,4 +241,4 @@ function mergeScans(scans) {
   return result;
 }
 
-module.exports = { linesFromTsv, parseScreenshot, mergeScans, cleanCategory, parseNumber, recordIssues };
+module.exports = { linesFromTsv, parseScreenshot, mergeScans, cleanCategory, parseNumber, recordIssues, refineMobileNames };

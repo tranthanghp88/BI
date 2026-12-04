@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const sharp = require('sharp');
 const { createWorker, PSM } = require('tesseract.js');
-const { parseScreenshot, mergeScans, parseNumber, recordIssues } = require('./src/parser');
+const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./src/parser');
 const { createWorkbook } = require('./src/export');
 const { imageLayout } = require('./src/image-layout');
 
@@ -60,6 +60,8 @@ async function recognizeImages(images) {
     if (!metadata.width || !metadata.height) throw new Error(`${image.name || 'Ảnh'} không đọc được.`);
     const result = await worker.recognize(await sharp(bytes).png().toBuffer(), {}, { tsv: true, text: true });
     const scan = parseScreenshot(result.data.tsv, metadata.width);
+    await refineMobileNames(scan, worker, box => sharp(bytes).extract(box).resize({ width: box.width * 4 }).grayscale().threshold(175).png().toBuffer());
+    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
     if (!scan.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${image.name || 'ảnh'}. Hãy dùng ảnh chụp rõ đầy đủ bảng.`);
     const categoryById = new Map(scan.categories.map(category => [category.id, category]));
     const suspicious = scan.records.filter(record => record.issues.includes('Kiểm tra số OCR'));

@@ -1,5 +1,6 @@
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'kpi-shop-session-v1';
+const employeeNames = new Map();
 const DEFAULT_COLORS = { greenFill: '#eaf7ef', greenText: '#00a65a', redFill: '#fdebec', redText: '#e00000' };
 let data = null;
 let selectedCategories = new Set();
@@ -35,7 +36,7 @@ function escapeHtml(value) {
 
 function save() {
   if (!data) return;
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, colors, selectedCategories: [...selectedCategories], selectedEmployees: [...selectedEmployees] })); }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ data, colors, employeeNames: [...employeeNames], selectedCategories: [...selectedCategories], selectedEmployees: [...selectedEmployees] })); }
   catch { /* A large scan can exceed browser storage; the current session still works. */ }
 }
 
@@ -187,6 +188,9 @@ async function scan() {
       result = await (await postReport('/api/scan', { images })).json();
     }
     data = result;
+    for (const employee of data.employees) {
+      if (employeeNames.has(employee.id)) employee.name = employeeNames.get(employee.id);
+    }
     data.metadata.shop = typedShop || data.metadata.shop;
     data.metadata.reportDate = reportDate;
     selectedCategories = new Set(data.categories.map(item => item.id));
@@ -332,6 +336,8 @@ document.addEventListener('change', event => {
     else {
       const employee = data.employees.find(item => item.id === label.dataset.id);
       employee.name = label.value.replace(new RegExp(`^${employee.id}\\s*-\\s*`), '').trim();
+      if (employee.name) employeeNames.set(employee.id, employee.name);
+      else employeeNames.delete(employee.id);
     }
     renderPreview(); renderEditor(); save();
   }
@@ -369,6 +375,7 @@ $('addRowBtn').addEventListener('click', () => {
 });
 try {
   const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
+  for (const [id, name] of saved?.employeeNames || []) employeeNames.set(id, name);
   if (saved?.data?.categories && saved?.data?.records) {
     data = saved.data;
     colors = Object.fromEntries(Object.entries(DEFAULT_COLORS).map(([key, fallback]) => [key, validColor(saved.colors?.[key], fallback)]));
