@@ -140,11 +140,19 @@ button { cursor: pointer; }
 .account-menu { position: absolute; z-index: 10; right: 0; top: calc(100% + 10px); width: min(320px, calc(100vw - 32px)); color: #172232; }
 #loginForm { grid-template-columns: 1fr; margin-top: 0; }
 .scan-buttons { flex-wrap: wrap; gap: 8px; }
-#historyPanel { margin-top: 16px; border-top: 1px solid #e1e6ec; }
-#historyPanel p { color: #68778b; font-size: 13px; }
-.history-list { list-style: none; padding: 0; }
-.history-list li { border-top: 1px solid #e1e6ec; padding: 8px 0; }
-.history-list button { text-align: left; white-space: normal; }
+#historyPanel { width: min(840px, calc(100% - 24px)); max-height: calc(100% - 24px); border: 1px solid #e1e6ec; border-radius: 15px; padding: 18px; color: #172232; }
+#historyPanel::backdrop { background: #101c2d80; }
+.history-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.history-heading h2 { margin: 0; font-size: 18px; }
+.history-heading p { margin: 5px 0 0; color: #68778b; font-size: 13px; }
+.history-scroll { max-height: min(56vh, 480px); overflow: auto; border: 1px solid #e1e6ec; border-radius: 8px; }
+.history-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }
+.history-table th, .history-table td { padding: 8px 12px; text-align: left; border-bottom: 1px solid #e1e6ec; }
+.history-table th { position: sticky; top: 0; background: #eef3eb; }
+.history-table th:not(:first-child), .history-table td:not(:first-child) { white-space: nowrap; }
+.history-table td:first-child { width: 100%; overflow-wrap: anywhere; }
+.history-table .link-button { text-align: left; }
+#moreHistoryBtn { margin-top: 10px; }
 @media (max-width: 620px) {
   .topbar { min-height: 66px; height: auto; padding: 10px 12px; gap: 8px; }
   .brand { font-size: 12px; }

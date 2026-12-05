@@ -180,6 +180,7 @@ async function scan() {
   const reportDate = readReportDate();
   if (!reportDate) return setStatus('Nhập ngày hợp lệ theo định dạng dd/mm/yyyy.', true);
   const batch = [...files];
+  let completed = false;
   scanning = true;
   $('scanBtn').disabled = true;
   $('imageInput').disabled = true;
@@ -205,6 +206,7 @@ async function scan() {
     selectedCategories = new Set(data.categories.map(item => item.id));
     selectedEmployees = new Set(data.employees.map(item => item.id));
     render();
+    completed = true;
     setStatus(`Đã đọc ${data.categories.length} ngành hàng và ${data.records.length} dòng nhân viên. Kiểm tra các ô được đánh dấu trước khi xuất.`);
     $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) { setStatus(error.message, true); }
@@ -213,6 +215,7 @@ async function scan() {
     $('imageInput').disabled = false;
     $('scanBtn').disabled = files.length === 0;
   }
+  if (completed) document.dispatchEvent(new Event('bi:scan-complete'));
 }
 
 function renderWorkbookImage({ widths, heights, cells }) {
@@ -260,6 +263,29 @@ function renderWorkbookImage({ widths, heights, cells }) {
   });
 }
 
+function reportFilename({ shop, period }, asImage = false) {
+  const safeName = value => value.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '-').trim().replace(/[. ]+$/, '');
+  const month = (period || 'chưa xác định').replace(/^tháng\s+/i, '');
+  return `Sức khỏe siêu thị ${safeName(shop || 'chưa đặt tên')} tháng ${safeName(month)}.${asImage ? 'png' : 'xlsx'}`;
+}
+
+async function downloadReport(input, asImage = false) {
+  const filename = reportFilename(input.data.metadata, asImage);
+  let output;
+  if (globalThis.BIWeb) {
+    output = await BIWeb.export(input, asImage);
+  } else {
+    const response = await postReport(asImage ? '/api/export-image' : '/api/export', input);
+    output = await (asImage ? response.json() : response.blob());
+  }
+  const blob = asImage ? await renderWorkbookImage(output) : output;
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+}
+
 async function exportReport(asImage = false) {
   if (!data) return;
   data.metadata.shop = $('shopInput').value.trim();
@@ -270,21 +296,7 @@ async function exportReport(asImage = false) {
   $('imageBtn').disabled = $('exportBtn').disabled = true;
   try {
     const input = { data, colors, categoryIds: [...selectedCategories], employeeIds: [...selectedEmployees], metricKeys: selectedMetrics(), includeShop: $('includeShop').checked };
-    let output;
-    if (globalThis.BIWeb) {
-      output = await BIWeb.export(input, asImage);
-    } else {
-      const response = await postReport(asImage ? '/api/export-image' : '/api/export', input);
-      output = await (asImage ? response.json() : response.blob());
-    }
-    const blob = asImage ? await renderWorkbookImage(output) : output;
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(blob);
-    const period = ($('periodInput').value.trim() || 'chưa xác định').replace(/^tháng\s+/i, '');
-    const safeName = value => value.replace(/[<>:"/\\|?*\x00-\x1f]+/g, '-').trim().replace(/[. ]+$/, '');
-    link.download = `Sức khỏe siêu thị ${safeName(data.metadata.shop || 'chưa đặt tên')} tháng ${safeName(period)}.${asImage ? 'png' : 'xlsx'}`;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    await downloadReport(input, asImage);
     setStatus(asImage ? 'Đã tạo ảnh toàn bảng.' : 'Đã tạo file Excel theo các mục bạn chọn.');
   } catch (error) { setStatus(error.message, true); }
   finally { $('imageBtn').disabled = $('exportBtn').disabled = false; }
@@ -425,6 +437,14 @@ try {
 if (!data) $('reportDateInput').value = displayDate(todayLocalIso());
 
 globalThis.BIReportSession = {
+  filename: reportFilename,
+  download(snapshot) {
+    return downloadReport({
+      ...snapshot,
+      categoryIds: snapshot.data.categories.map(item => item.id),
+      employeeIds: snapshot.data.employees.map(item => item.id),
+    });
+  },
   snapshot() {
     if (!data || scanning) throw new Error('Hãy quét xong ảnh trước khi lưu báo cáo.');
     const reportDate = readReportDate();

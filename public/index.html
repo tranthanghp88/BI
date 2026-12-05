@@ -37,13 +37,19 @@
       <div class="report-controls"><label>Tên siêu thị (nhập tay)<input id="shopInput" type="text" placeholder="Ví dụ: Siêu thị 507 - 221 Lạch Tray"></label><label>Ngày đổ báo cáo<input id="reportDateInput" type="text" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label></div>
       <div class="upload-actions"><div id="fileList" class="file-list" aria-live="polite">Chưa chọn ảnh</div><div class="action-buttons scan-buttons"><button id="resetBtn" class="button secondary" type="button" title="Xóa dữ liệu phiên quét và về màn hình ban đầu">Làm mới</button><button id="scanBtn" class="button primary" type="button" disabled>Quét ảnh</button><button id="historyBtn" class="button secondary hidden" type="button" aria-expanded="false" aria-controls="historyPanel">Lịch sử</button></div></div>
       <div id="status" class="status" role="status" aria-live="polite"></div>
-      <div id="historyPanel" class="hidden">
-        <p>Báo cáo đã lưu tự hết hạn sau 30 ngày.</p>
-        <ul id="historyList" class="history-list"></ul>
-        <button id="moreHistoryBtn" class="button secondary hidden" type="button">Xem thêm</button>
+    </section>
+
+    <dialog id="historyPanel" aria-labelledby="historyTitle">
+      <div class="history-heading"><div><h2 id="historyTitle">Lịch sử báo cáo</h2><p>Báo cáo được lưu trong 30 ngày.</p></div><button id="closeHistoryBtn" class="button secondary" type="button" autofocus>Đóng</button></div>
+      <div class="history-scroll" tabindex="0" role="region" aria-labelledby="historyTitle">
+        <table class="history-table">
+          <thead><tr><th scope="col">Tên file</th><th scope="col">Ngày tạo</th><th scope="col">Ngày hết hạn</th><th scope="col">Link tải</th></tr></thead>
+          <tbody id="historyList"></tbody>
+        </table>
       </div>
       <p id="historyStatus" class="status" role="status" aria-live="polite"></p>
-    </section>
+      <button id="moreHistoryBtn" class="button secondary hidden" type="button">Xem thêm</button>
+    </dialog>
 
     <section id="workspace" class="workspace hidden">
       <div class="section-heading result-heading"><div><span class="step">02</span><h2>Chọn dữ liệu lên bảng</h2></div><span class="subtle">Có thể sửa nội dung nhận dạng trước khi tải Excel</span></div>

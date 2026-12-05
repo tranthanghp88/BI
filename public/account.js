@@ -17,9 +17,14 @@
   }
 
   function showHistory(visible) {
+    const panel = get('historyPanel');
     get('historyBtn').setAttribute('aria-expanded', String(visible));
-    show('historyPanel', visible);
-    if (!visible) status('', false, 'historyStatus');
+    if (visible) panel.showModal();
+    else {
+      panel.close();
+      generation++;
+      status('', false, 'historyStatus');
+    }
   }
 
   function showAccount(session) {
@@ -31,7 +36,6 @@
     show('saveHistoryBtn', Boolean(user));
     get('accountTitle').textContent = user ? `Tài khoản ${user.email?.split('@')[0] || ''}` : 'Đăng nhập';
     if (previous && previous !== user?.id) {
-      generation++;
       showHistory(false);
       status('', false, 'saveHistoryStatus');
       show('moreHistoryBtn', false);
@@ -40,9 +44,9 @@
     }
   }
 
-  const date = value => new Date(value).toLocaleDateString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const date = new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', day: '2-digit', month: '2-digit', year: 'numeric' });
 
-  async function openReport(id, button) {
+  async function useReport(id, button, download) {
     const owner = user?.id;
     button.disabled = true;
     try {
@@ -53,17 +57,29 @@
         await listReports(true);
         return status('Báo cáo đã hết hạn hoặc không còn truy cập được.', true, 'historyStatus');
       }
-      BIReportSession.open(data.snapshot);
-      status('Đã mở báo cáo đã lưu.', false, 'historyStatus');
+      if (download) await BIReportSession.download(data.snapshot);
+      else BIReportSession.open(data.snapshot);
+      if (owner === user?.id && get('historyPanel').open) {
+        status(download ? 'Đã tạo file Excel.' : 'Đã mở báo cáo. Bấm Đóng để quay lại bảng theo dõi.', false, 'historyStatus');
+      }
     } catch (error) {
-      if (owner === user?.id) status(error.message || 'Không mở được báo cáo.', true, 'historyStatus');
+      if (owner === user?.id && get('historyPanel').open) status(error.message || 'Không đọc được báo cáo.', true, 'historyStatus');
     } finally {
       button.disabled = false;
     }
   }
 
+  function historyAction(id, label, download = false) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link-button';
+    button.textContent = label;
+    button.addEventListener('click', () => useReport(id, button, download));
+    return button;
+  }
+
   async function listReports(reset) {
-    if (!user) return;
+    if (!user || !get('historyPanel').open) return;
     const owner = user.id;
     const request = ++generation;
     const start = reset ? 0 : offset;
@@ -78,19 +94,16 @@
       const list = get('historyList');
       if (reset) list.replaceChildren();
       for (const report of data.slice(0, pageSize)) {
-        const row = document.createElement('li');
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'button secondary';
-        button.textContent = `${report.shop} · ${report.period || 'Chưa đặt kỳ'} · Lưu ${date(report.created_at)} · Hết hạn ${date(report.expires_at)}`;
-        button.addEventListener('click', () => openReport(report.id, button));
-        row.append(button);
-        list.append(row);
+        const row = list.insertRow();
+        row.insertCell().append(historyAction(report.id, BIReportSession.filename(report)));
+        row.insertCell().textContent = date.format(new Date(report.created_at));
+        row.insertCell().textContent = date.format(new Date(report.expires_at));
+        row.insertCell().append(historyAction(report.id, 'Tải Excel', true));
       }
       if (reset && !data.length) {
-        const row = document.createElement('li');
-        row.textContent = 'Chưa có báo cáo đã lưu.';
-        list.append(row);
+        const cell = list.insertRow().insertCell();
+        cell.colSpan = 4;
+        cell.textContent = 'Chưa có báo cáo đã lưu.';
       }
       offset = start + Math.min(data.length, pageSize);
       show('moreHistoryBtn', data.length > pageSize);
@@ -164,6 +177,7 @@
     });
     get('loginForm').addEventListener('submit', login);
     get('saveHistoryBtn').addEventListener('click', saveReport);
+    document.addEventListener('bi:scan-complete', saveReport);
     get('logoutBtn').addEventListener('click', async () => {
       await client.auth.signOut({ scope: 'local' });
       showAccount(null);
@@ -172,15 +186,15 @@
     get('moreHistoryBtn').addEventListener('click', () => listReports(false));
     get('historyBtn').addEventListener('click', () => {
       if (!user) return;
-      const opening = get('historyBtn').getAttribute('aria-expanded') === 'false';
-      showHistory(opening);
-      if (opening) listReports(true);
-      else generation++;
+      showHistory(true);
+      listReports(true);
     });
+    get('closeHistoryBtn').addEventListener('click', () => showHistory(false));
+    get('historyPanel').addEventListener('cancel', event => event.preventDefault());
     client.auth.onAuthStateChange((event, session) => {
       showAccount(session);
       if (event === 'INITIAL_SESSION') {
-        status(session ? '' : 'Dùng mã nhân viên để đăng nhập. Khách vẫn có thể quét và xuất báo cáo.');
+        status('');
       }
     });
   }
