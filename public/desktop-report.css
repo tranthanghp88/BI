@@ -13,4 +13,6 @@
 .dashboard .table-scroll { overflow-x: auto; }
 .dashboard table input { min-width: 82px; }
 .dashboard canvas { width: 100%; height: auto; border-radius: 8px; border: 1px solid #e1e6ec; }
+.dashboard-hint { color: #44536a; font-size: 13px; margin: 0 0 10px; }
+.dashboard-add { margin-top: 10px; }
 .dashboard .scope-check { display: flex; align-items: baseline; gap: 6px; color: #8b4d00; }
