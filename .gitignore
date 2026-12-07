@@ -7,6 +7,9 @@ portable/.go-cache/
 portable/.go-mod/
 portable/__pycache__/
 portable/payload.zip
+portable/engine.zip
+portable/dependencies.zip
+portable/app.zip
 /outputs/
 /1.png
 /2.jpg

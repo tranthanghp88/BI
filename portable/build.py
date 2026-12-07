@@ -12,6 +12,7 @@ root = here.parent
 output = root / 'outputs'
 output.mkdir(exist_ok=True)
 archive = here / 'payload.zip'
+bundles = {name: here / f'{name}.zip' for name in ('engine', 'dependencies', 'app')}
 target = output / 'BI-Suc-khoe-sieu-thi.exe'
 parser = argparse.ArgumentParser()
 parser.add_argument('--reuse', action='store_true')
@@ -26,6 +27,24 @@ def reuse_payload():
     end = data.rfind(b'PK\x05\x06')
     size, offset = struct.unpack_from('<II', data, end + 12)
     archive.write_bytes(data[end - size - offset:end + 22])
+
+
+def split_payload():
+    with zipfile.ZipFile(archive) as source, \
+            zipfile.ZipFile(bundles['engine'], 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as engine, \
+            zipfile.ZipFile(bundles['dependencies'], 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as dependencies, \
+            zipfile.ZipFile(bundles['app'], 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as app:
+        sdk = 'node_modules/@supabase/supabase-js/dist/umd/supabase.js'
+        for entry in source.infolist():
+            filename = entry.filename
+            if filename == sdk:
+                app.writestr('public/supabase.js', source.read(entry))
+            elif filename == 'node.exe':
+                engine.writestr(entry, source.read(entry))
+            elif filename.startswith(('node_modules/', 'ocr-data/')):
+                dependencies.writestr(entry, source.read(entry))
+            else:
+                app.writestr(entry, source.read(entry))
 
 
 try:
@@ -60,6 +79,7 @@ try:
         config = root / 'bi-cloud.local.json'
         if config.is_file():
             payload.write(config, config.name)
+    split_payload()
     env = {**os.environ, 'GOOS': 'windows', 'GOARCH': 'amd64', 'CGO_ENABLED': '0',
            'GOCACHE': str(here / '.go-cache'), 'GOMODCACHE': str(here / '.go-mod')}
     subprocess.run(['go', 'build', '-ldflags=-s -w -H=windowsgui', '-o',
@@ -68,3 +88,5 @@ try:
     install_icon(staged)
 finally:
     archive.unlink(missing_ok=True)
+    for bundle in bundles.values():
+        bundle.unlink(missing_ok=True)

@@ -1,25 +1,39 @@
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const sharp = require('sharp');
-const { createWorker, PSM } = require('tesseract.js');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./src/parser');
-const { createWorkbook } = require('./src/export');
-const { imageLayout } = require('./src/image-layout');
 const { cloudConfig } = require('./src/cloud-config');
 const { parseRevenueCards } = require('./src/revenue-ocr');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
 const desktopReport = process.env.BI_PORTABLE === '1' || process.env.BI_DESKTOP_REPORT === '1';
+const dependencies = process.env.BI_PORTABLE === '1' ? process.env.BI_DEPS_DIR : undefined;
 let workerPromise;
 let scanQueue = Promise.resolve();
+let dependenciesReady = !dependencies;
+
+async function waitForDependencies() {
+  if (dependenciesReady) return;
+  const deadline = Date.now() + 120_000;
+  while (Date.now() < deadline) {
+    if (await fs.stat(path.join(dependencies, 'complete')).catch(() => null)) {
+      dependenciesReady = true;
+      return;
+    }
+    if (process.env.BI_DEPS_ERROR && await fs.stat(process.env.BI_DEPS_ERROR).catch(() => null)) break;
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  throw new Error('Chưa chuẩn bị được bộ quét và xuất báo cáo. Hãy đóng app rồi mở lại.');
+}
 
 function getWorker() {
   if (!workerPromise) {
+    const { createWorker, PSM } = require('tesseract.js');
+    const ocrPath = path.join(dependencies || ROOT, 'ocr-data');
     workerPromise = createWorker(['vie', 'eng'], 1, {
-      langPath: path.join(ROOT, 'ocr-data'),
-      cachePath: path.join(ROOT, 'ocr-data'),
+      langPath: ocrPath,
+      cachePath: ocrPath,
     }).then(async worker => {
       await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
       return worker;
@@ -53,6 +67,9 @@ function readJson(req, maxBytes = 65 * 1024 * 1024) {
 
 async function recognizeImages(images) {
   if (!Array.isArray(images) || !images.length || images.length > 10) throw new Error('Hãy chọn từ 1 đến 10 ảnh.');
+  await waitForDependencies();
+  const sharp = require('sharp');
+  const { PSM } = require('tesseract.js');
   const worker = await getWorker();
   const scans = [];
   for (const image of images) {
@@ -111,6 +128,8 @@ async function recognizeRevenue(image) {
   if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new Error('Hãy chọn ảnh doanh thu.');
   const bytes = Buffer.from(image.split(',').pop(), 'base64');
   if (bytes.length > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
+  await waitForDependencies();
+  const sharp = require('sharp');
   const upright = await sharp(bytes).autoOrient().png().toBuffer();
   const { width, height } = await sharp(upright).metadata();
   const worker = await getWorker();
@@ -155,6 +174,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'GET' && url.pathname === '/account.js') return await serveFile(res, 'account.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/bi-cloud.json') return json(res, 200, cloudConfig());
     if (req.method === 'GET' && url.pathname === '/supabase.js') {
+      if (dependencies) return await serveFile(res, 'supabase.js', 'text/javascript; charset=utf-8');
       const script = await fs.readFile(path.join(ROOT, 'node_modules', '@supabase', 'supabase-js', 'dist', 'umd', 'supabase.js'));
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' });
       return res.end(script);
@@ -169,8 +189,13 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'POST' && ['/api/export', '/api/export-image'].includes(url.pathname)) {
       const input = await readJson(req, 8 * 1024 * 1024);
+      await waitForDependencies();
+      const { createWorkbook } = require('./src/export');
       const bytes = Buffer.from(await createWorkbook(input));
-      if (url.pathname === '/api/export-image') return json(res, 200, await imageLayout(bytes));
+      if (url.pathname === '/api/export-image') {
+        const { imageLayout } = require('./src/image-layout');
+        return json(res, 200, await imageLayout(bytes));
+      }
       const filename = `KPI_thi_dua_${new Date().toISOString().slice(0, 10)}.xlsx`;
       res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Disposition': `attachment; filename="${filename}"`, 'Content-Length': bytes.length });
       return res.end(bytes);

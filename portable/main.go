@@ -20,15 +20,24 @@ import (
 	webview "github.com/jchv/go-webview2"
 )
 
-//go:embed payload.zip
-var payload []byte
+//go:embed engine.zip
+var engine []byte
 
-func unpack(dir string) error {
+//go:embed dependencies.zip
+var dependencies []byte
+
+//go:embed app.zip
+var app []byte
+
+func unpack(ctx context.Context, dir string, payload []byte) error {
 	archive, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
 	if err != nil {
 		return err
 	}
 	for _, file := range archive.File {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if !filepath.IsLocal(filepath.FromSlash(file.Name)) {
 			return fmt.Errorf("invalid archive path")
 		}
@@ -61,56 +70,85 @@ func copyFile(file *zip.File, target string) error {
 	return closeErr
 }
 
-func runtimeDirectory(profile string) (string, error) {
+func bundleDirectory(profile, name string, payload []byte) string {
 	root := filepath.Join(profile, "BI-Suc-khoe-sieu-thi", "Runtime")
-	version := fmt.Sprintf("%x", sha256.Sum256(payload))
-	dir := filepath.Join(root, version)
-	if _, err := os.Stat(filepath.Join(dir, "node.exe")); err == nil {
-		return dir, nil
+	return filepath.Join(root, fmt.Sprintf("%s-%x", name, sha256.Sum256(payload)))
+}
+
+func prepareBundle(ctx context.Context, dir string, payload []byte) error {
+	marker := filepath.Join(dir, "complete")
+	if _, err := os.Stat(marker); err == nil {
+		return nil
 	}
+	root := filepath.Dir(dir)
 	if err := os.MkdirAll(root, 0700); err != nil {
-		return "", err
+		return err
 	}
 	stage, err := os.MkdirTemp(root, "preparing-")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.RemoveAll(stage)
-	if err := unpack(stage); err != nil {
-		return "", err
+	if err := unpack(ctx, stage, payload); err != nil {
+		return err
+	}
+	if err := os.WriteFile(filepath.Join(stage, "complete"), nil, 0600); err != nil {
+		return err
 	}
 	if err := os.Rename(stage, dir); err != nil {
-		if _, check := os.Stat(filepath.Join(dir, "node.exe")); check != nil {
-			return "", err
+		if _, check := os.Stat(marker); check != nil {
+			return err
 		}
 	}
-	return dir, nil
+	return nil
 }
 
 func run(ctx context.Context, profile string, ready func(string)) error {
-	dir, err := runtimeDirectory(profile)
-	if err != nil {
-		return err
-	}
 	state, err := os.MkdirTemp("", "BI-SieuThi-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(state)
+	engineDir := bundleDirectory(profile, "engine", engine)
+	appDir := bundleDirectory(profile, "app", app)
+	depsDir := bundleDirectory(profile, "dependencies", dependencies)
+	depsError := filepath.Join(state, "dependencies-error")
+	if err := prepareBundle(ctx, appDir, app); err != nil {
+		return err
+	}
+	if err := prepareBundle(ctx, engineDir, engine); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
 	readyFile := filepath.Join(state, "ready-port")
 	serverPort := os.Getenv("BI_DESKTOP_PORT")
 	if serverPort == "" {
 		serverPort = "32188"
 	}
-	server := exec.CommandContext(ctx, filepath.Join(dir, "node.exe"), "server.js")
+	server := exec.CommandContext(ctx, filepath.Join(engineDir, "node.exe"), "server.js")
 	server.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
-	server.Dir = dir
-	server.Env = append(os.Environ(), "BI_PORTABLE=1", "PORT="+serverPort, "BI_READY_FILE="+readyFile)
+	server.Dir = appDir
+	server.Env = append(os.Environ(), "BI_PORTABLE=1", "PORT="+serverPort, "BI_READY_FILE="+readyFile,
+		"BI_DEPS_DIR="+depsDir, "BI_DEPS_ERROR="+depsError, "NODE_PATH="+filepath.Join(depsDir, "node_modules"))
 	var stderr bytes.Buffer
 	server.Stderr = &stderr
 	if err := server.Start(); err != nil {
 		return err
 	}
+	prepContext, stopPreparing := context.WithCancel(ctx)
+	prepared := make(chan struct{})
+	go func() {
+		defer close(prepared)
+		if err := prepareBundle(prepContext, depsDir, dependencies); err != nil && prepContext.Err() == nil {
+			_ = os.WriteFile(depsError, []byte(err.Error()), 0600)
+		}
+	}()
+	defer func() {
+		stopPreparing()
+		<-prepared
+	}()
 	done := make(chan error, 1)
 	go func() { done <- server.Wait() }()
 	defer server.Process.Kill()
@@ -163,7 +201,7 @@ func main() {
 		return
 	}
 	defer window.Destroy()
-	window.SetHtml(`<!doctype html><meta charset="utf-8"><body style="background:#f5f7fa;color:#102337;font:18px Segoe UI;padding:48px"><h2>Đang mở BI - Sức khỏe siêu thị</h2><p>Lần mở đầu có thể mất khoảng 30 giây để chuẩn bị bộ quét ảnh.</p></body>`)
+	window.SetHtml(`<!doctype html><meta charset="utf-8"><body style="background:#f5f7fa;color:#102337;font:18px Segoe UI;padding:48px"><h2>Đang mở BI - Sức khỏe siêu thị…</h2></body>`)
 	ctx, cancel := context.WithCancel(context.Background())
 	finished := make(chan struct{})
 	go func() {
