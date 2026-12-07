@@ -3,7 +3,7 @@ const esbuild = require('esbuild');
 const { cloudConfig } = require('./src/cloud-config');
 
 async function build() {
-  await cp('public', 'dist', { recursive: true });
+  await cp('public', 'dist', { recursive: true, filter: source => !/[\\/]desktop-report\.(css|js)$/.test(source) });
   await copyFile('node_modules/@supabase/supabase-js/dist/umd/supabase.js', 'dist/supabase.js');
   await writeFile('dist/bi-cloud.json', JSON.stringify(cloudConfig()));
   await mkdir('dist/ocr', { recursive: true });

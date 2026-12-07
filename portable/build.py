@@ -1,8 +1,8 @@
 import os
+import argparse
 import shutil
 import subprocess
 import struct
-import sys
 import zipfile
 from pathlib import Path
 from icon import install_icon
@@ -13,7 +13,12 @@ output = root / 'outputs'
 output.mkdir(exist_ok=True)
 archive = here / 'payload.zip'
 target = output / 'BI-Suc-khoe-sieu-thi.exe'
-staged = output / 'BI-Suc-khoe-sieu-thi-Desktop-History.exe'
+parser = argparse.ArgumentParser()
+parser.add_argument('--reuse', action='store_true')
+parser.add_argument('--name', default='BI-Suc-khoe-sieu-thi-Desktop-History.exe',
+                    choices=['BI-Suc-khoe-sieu-thi-Desktop-History.exe', 'BI-Suc-khoe-sieu-thi-Desktop-KPI.exe'])
+args = parser.parse_args()
+staged = output / args.name
 
 
 def reuse_payload():
@@ -24,10 +29,10 @@ def reuse_payload():
 
 
 try:
-    if '--reuse' in sys.argv:
+    if args.reuse:
         reuse_payload()
-    with zipfile.ZipFile(archive, 'a' if '--reuse' in sys.argv else 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as payload:
-        if '--reuse' in sys.argv:
+    with zipfile.ZipFile(archive, 'a' if args.reuse else 'w', zipfile.ZIP_DEFLATED, compresslevel=3) as payload:
+        if args.reuse:
             for file in [root / 'server.js', *(root / 'public').glob('*'), *(root / 'src').glob('*.js')]:
                 relative = file.relative_to(root).as_posix()
                 previous = payload.NameToInfo.pop(relative, None)
@@ -36,10 +41,7 @@ try:
                 payload.write(file, relative)
             sdk = 'node_modules/@supabase/supabase-js/dist/umd/supabase.js'
             payload.write(root / sdk, sdk)
-        if '--reuse' not in sys.argv:
-            populate = True
-        else:
-            populate = False
+        populate = not args.reuse
         if populate:
             payload.write(shutil.which('node'), 'node.exe')
         for name in (('server.js', 'public', 'src', 'ocr-data', 'node_modules') if populate else ()):

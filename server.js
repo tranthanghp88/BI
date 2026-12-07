@@ -7,9 +7,11 @@ const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileName
 const { createWorkbook } = require('./src/export');
 const { imageLayout } = require('./src/image-layout');
 const { cloudConfig } = require('./src/cloud-config');
+const { parseRevenueCards } = require('./src/revenue-ocr');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
+const desktopReport = process.env.BI_PORTABLE === '1' || process.env.BI_DESKTOP_REPORT === '1';
 let workerPromise;
 let scanQueue = Promise.resolve();
 
@@ -98,6 +100,26 @@ async function recognizeImages(images) {
   return mergeScans(scans);
 }
 
+async function recognizeRevenue(image) {
+  if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new Error('Hãy chọn ảnh doanh thu.');
+  const bytes = Buffer.from(image.split(',').pop(), 'base64');
+  if (bytes.length > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
+  const upright = await sharp(bytes).autoOrient().png().toBuffer();
+  const { width, height } = await sharp(upright).metadata();
+  const worker = await getWorker();
+  const middle = Math.floor(width / 2);
+  const columns = [];
+  for (const [left, columnWidth] of [[0, middle], [middle, width - middle]]) {
+    const column = await sharp(upright).extract({ left, top: 0, width: columnWidth, height }).png().toBuffer();
+    columns.push((await worker.recognize(column)).data.text);
+  }
+  const report = parseRevenueCards(...columns);
+  if (!Object.keys(report.values).some(key => key !== 'progress')) {
+    throw new Error('Không đọc được số liệu doanh thu. Hãy dùng ảnh chụp các ô doanh thu hoặc nhập tay.');
+  }
+  return report;
+}
+
 async function serveFile(res, filename, type) {
   const bytes = await fs.readFile(path.join(ROOT, 'public', filename));
   res.writeHead(200, { 'Content-Type': type, 'Content-Length': bytes.length });
@@ -107,7 +129,20 @@ async function serveFile(res, filename, type) {
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, `http://localhost:${PORT}`);
-    if (req.method === 'GET' && url.pathname === '/') return await serveFile(res, 'index.html', 'text/html; charset=utf-8');
+    if (req.method === 'GET' && url.pathname === '/') {
+      if (!desktopReport) return await serveFile(res, 'index.html', 'text/html; charset=utf-8');
+      const html = await fs.readFile(path.join(ROOT, 'public', 'index.html'), 'utf8');
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end(html.replace('</head>', '<link rel="stylesheet" href="/desktop-report.css">\n<script src="/desktop-report.js" defer></script>\n</head>'));
+    }
+    if (desktopReport && req.method === 'GET' && url.pathname === '/desktop-report.js') return await serveFile(res, 'desktop-report.js', 'text/javascript; charset=utf-8');
+    if (desktopReport && req.method === 'GET' && url.pathname === '/desktop-report.css') return await serveFile(res, 'desktop-report.css', 'text/css; charset=utf-8');
+    if (desktopReport && req.method === 'POST' && url.pathname === '/api/scan-revenue') {
+      const input = await readJson(req, 17 * 1024 * 1024);
+      const job = scanQueue.then(() => recognizeRevenue(input.image));
+      scanQueue = job.catch(() => {});
+      return json(res, 200, await job);
+    }
     if (req.method === 'GET' && url.pathname === '/style.css') return await serveFile(res, 'style.css', 'text/css; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/app.js') return await serveFile(res, 'app.js', 'text/javascript; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/account.js') return await serveFile(res, 'account.js', 'text/javascript; charset=utf-8');

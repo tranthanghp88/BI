@@ -437,6 +437,15 @@ try {
 if (!data) $('reportDateInput').value = displayDate(todayLocalIso());
 
 globalThis.BIReportSession = {
+  dashboardData() {
+    if (!data || scanning) return null;
+    return {
+      metadata: { shop: $('shopInput').value.trim(), period: $('periodInput').value.trim(), reportDate: readReportDate() },
+      categories: data.categories.filter(item => selectedCategories.has(item.id)),
+      employees: data.employees.filter(item => selectedEmployees.has(item.id)),
+      records: data.records,
+    };
+  },
   filename: reportFilename,
   download(snapshot) {
     return downloadReport({
