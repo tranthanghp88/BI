@@ -7,16 +7,18 @@ let workerPromise;
 
 function nameCrop(bitmap, box, nativeSize) {
   const canvas = document.createElement('canvas');
-  canvas.width = box.width * (nativeSize ? 1 : 4);
-  canvas.height = box.height * (nativeSize ? 1 : 4);
+  const scale = nativeSize === 'id' ? 5 : nativeSize ? 1 : 4;
+  canvas.width = box.width * scale;
+  canvas.height = box.height * scale;
   const context = canvas.getContext('2d');
   context.imageSmoothingQuality = 'high';
   context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
-  if (nativeSize) return canvas;
+  if (nativeSize === true) return canvas;
+  const threshold = nativeSize === 'id' ? 205 : 175;
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
   for (let i = 0; i < pixels.data.length; i += 4) {
     const light = pixels.data[i] * 0.2126 + pixels.data[i + 1] * 0.7152 + pixels.data[i + 2] * 0.0722;
-    pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = light >= 175 ? 255 : 0;
+    pixels.data[i] = pixels.data[i + 1] = pixels.data[i + 2] = light >= threshold ? 255 : 0;
   }
   context.putImageData(pixels, 0, 0);
   return canvas;

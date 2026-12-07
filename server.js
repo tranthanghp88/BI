@@ -65,10 +65,17 @@ async function recognizeImages(images) {
     const scan = parseScreenshot(result.data.tsv, metadata.width);
     await refineMobileNames(scan, worker, (box, nativeSize) => {
       const crop = sharp(bytes).extract(box);
+      if (nativeSize === 'id') return crop.resize({ width: box.width * 5 }).grayscale().threshold(205).png().toBuffer();
       return (nativeSize ? crop : crop.resize({ width: box.width * 4 }).grayscale().threshold(175)).png().toBuffer();
     });
     await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-    if (!scan.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${image.name || 'ảnh'}. Hãy dùng ảnh chụp rõ đầy đủ bảng.`);
+    if (!scan.categories.length) {
+      const plain = result.data.text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+      if (desktopReport && /dt\s+quy\s+doi/.test(plain) && /dt\s+du\s+kien/.test(plain)) {
+        throw new Error(`${image.name || 'Ảnh'} là ảnh doanh thu. Bỏ ảnh này khỏi lô thi đua và nạp tại Báo cáo tổng hợp → Ảnh doanh thu.`);
+      }
+      throw new Error(`Không tìm thấy bảng thi đua trong ${image.name || 'ảnh'}. Hãy chụp đủ các cột từ Chương trình đến % HT dự kiến và giữ tiêu đề nhóm cần quét.`);
+    }
     const categoryById = new Map(scan.categories.map(category => [category.id, category]));
     const suspicious = scan.records.filter(record => record.issues.includes('Kiểm tra số OCR'));
     if (suspicious.length) {

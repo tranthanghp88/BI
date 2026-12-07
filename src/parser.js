@@ -40,7 +40,7 @@ function parsePercent(text) {
 const normalizedName = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 
 function cleanMobileHeading(text) {
-  const label = text.replace(/^[^\p{L}\p{N}]+|^Wr\s+/gu, '')
+  const label = text.replace(/^[^\p{L}\p{N}]+|^(?:Wr|Ñ)\s+/gu, '')
     .replace(/\s+\[?(?:DT|ĐT|SL|OT|pr|pt|bt|br|bor|or)\]?$/i, '')
     .replace(/HC\)\s*&\s*Ví\s*trả\s*sau/i, 'HC) & Ví trả sau').trim();
   const key = normalizedName(label).replace(/[^a-z0-9]/g, '');
@@ -49,9 +49,13 @@ function cleanMobileHeading(text) {
     tivitcl: 'Tivi TCL',
     maylanh: 'Máy Lạnh',
     maylocnuoc: 'Máy lọc nước',
+    maylocnuec: 'Máy lọc nước',
+    trachamkhongtinhhcvitrasau: 'Trả chậm (Không tính HC) & Ví trả sau',
     vaytienmatmmthe: 'Vay tiền mặt & Mở thẻ',
     vaytienmatmthe: 'Vay tiền mặt & Mở thẻ',
+    vaytienmatmothe: 'Vay tiền mặt & Mở thẻ',
     hutbuimaylockkhutamtaoam: 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm',
+    hutbuimaylockkhgtamtaoam: 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm',
   };
   return labels[key] || label;
 }
@@ -94,8 +98,9 @@ function recordIssues(record, category) {
 }
 
 function parseMobileTable(lines, width) {
-  const header = lines.find(line => line.left < width * 0.35 && /CHƯ[ƠỚ]NG TRÌNH/i.test(line.text));
-  if (!header || !lines.some(line => /^id(?:\s*[:：]?\s*\d*)?$/i.test(line.text))) return null;
+  const header = lines.find(line => line.left < width * 0.35 && /\bchuong trinh\b/.test(normalizedName(line.text)));
+  if (!header || !lines.some(line => /^id\s*[:：]?\s*\d*$/i.test(line.text) ||
+    (/\bTARGET\b/i.test(line.text) && Math.abs(line.top - header.top) < width * 0.06))) return null;
   const metadata = { period: '', capturedAt: '', shop: '' };
   const date = lines.filter(line => line.top < header.top).map(line => line.text).join(' ')
     .match(/(\d{1,2}:\d{2}:\d{2})\s+(\d{1,2})[/J](\d{1,2})[/J](\d{4})/i);
@@ -105,7 +110,7 @@ function parseMobileTable(lines, width) {
   }
   const rows = [];
   for (const line of lines) {
-    if (line.top <= header.top + width * 0.06 || line.left < width * 0.35 || line.right > width * 0.87 ||
+    if (line.top <= header.top + width * 0.06 || line.left < width * 0.35 || line.right > width * 0.905 ||
         (parseNumber(line.text) === null && parsePercent(line.text) === null)) continue;
     if (!rows.length || line.top - rows.at(-1) > width * 0.018) rows.push(line.top);
   }
@@ -116,12 +121,12 @@ function parseMobileTable(lines, width) {
     const upper = index + 1 < rows.length ? Math.min(top + width * 0.062, (rows[index + 1] + top) / 2) : top + width * 0.062;
     const parts = lines.filter(line => line.top > lower && line.top < upper);
     const text = (min, max) => parts.filter(line => line.left >= width * min && line.left < width * max && line.right <= width * 0.35 && /\p{L}/u.test(line.text));
-    const read = (min, max, parse) => parse(parts.filter(line => Math.abs(line.top - top) < width * 0.018 && line.left >= width * min && line.right <= width * max)
+    const read = (min, max, parse) => parse(parts.filter(line => Math.abs(line.top - top) < width * 0.018 && line.left >= width * 0.35 && line.right > width * min && line.right <= width * max)
       .sort((a, b) => a.left - b.left).map(line => line.text).join(''));
-    const actual = read(0.35, 0.494, parseNumber);
-    const target = read(0.494, 0.645, parseNumber);
-    const completion = read(0.645, 0.76, parsePercent);
-    const projected = read(0.76, 0.879, parsePercent);
+    const actual = read(0.35, 0.51, parseNumber);
+    const target = read(0.51, 0.665, parseNumber);
+    const completion = read(0.665, 0.78, parsePercent);
+    const projected = read(0.78, 0.905, parsePercent);
     const heading = cleanMobileHeading(text(0.07, 0.10).filter(line => line.top < top + width * 0.026).map(line => line.text).join(' '));
     const shopLines = text(0.10, 0.122).filter(line => !/^(?:DT|ĐT|OT|SL)$/i.test(line.text));
     if (heading) {
@@ -140,7 +145,7 @@ function parseMobileTable(lines, width) {
       }
     }
     const names = text(0.122, 0.33);
-    const idLine = names.find(line => /^id\s*[:：]?\s*\d{0,7}$/i.test(line.text));
+    const idLine = names.find(line => /^(?:i?d\s*[:：]\s*[\dSIOl ]{0,9}|id\s*\d{0,7}|d)$/i.test(line.text));
     if (!category || !idLine) return;
     const id = [idLine.text.replace(/\D/g, ''), ...parts.filter(line =>
       Math.abs(line.top - idLine.top) <= width * 0.005 &&
@@ -148,8 +153,9 @@ function parseMobileTable(lines, width) {
       .sort((a, b) => a.left - b.left).map(line => line.text)].join('');
     const nameLines = names.filter(line => line.top < idLine.top);
     const name = nameLines.map(line => line.text).join(' ');
-    if (!name || !id || id.length > 7) return;
-    const employeeId = id.length < 4 ? `partial:${id}:${normalizedName(name)}` : id;
+    if (!name || id.length > 7) return;
+    const needsId = !/^id/i.test(idLine.text) || id.length < 4 || /[SIOl]/.test(idLine.text.slice(2));
+    const employeeId = needsId ? `partial:${id}:${normalizedName(name)}` : id;
     const left = Math.min(...nameLines.map(line => line.left)) - Math.round(width * 0.007);
     const topEdge = nameLines[0].top - Math.round(width * 0.008);
     const nameBox = { left, top: topEdge, width: Math.ceil(Math.max(...nameLines.map(line => line.right)) - left + width * 0.01),
@@ -160,7 +166,9 @@ function parseMobileTable(lines, width) {
         width: Math.min(Math.round(width * 0.22), Math.floor(width * 0.344) - left),
         height: Math.round(width * 0.031) },
     }));
-    employees.set(employeeId, { id: employeeId, name, nameBox, nameRows });
+    const idBox = needsId ? { left: Math.round(width * 0.161), top: idLine.top - Math.round(width * 0.007),
+      width: Math.round(width * 0.12), height: Math.round(width * 0.032) } : undefined;
+    employees.set(employeeId, { id: employeeId, name, nameBox, nameRows, idBox });
     category.hasDetails = true;
     const record = { categoryId: category.id, employeeId, actual, target, projected };
     record.issues = recordIssues(record, category).filter(issue => issue !== 'Kiểm tra số OCR');
@@ -185,6 +193,15 @@ async function refineMobileNames(scan, ocr, crop) {
   await ocr.reinitialize('vie');
   try {
     for (const employee of employees) {
+      if (employee.idBox) {
+        const result = await ocr.recognize(await crop(employee.idBox, 'id'), { tessedit_pageseg_mode: '7' });
+        const id = result.data.text.trim().match(/^\d{4,7}$/)?.[0];
+        if (id) {
+          for (const record of scan.records) if (record.employeeId === employee.id) record.employeeId = id;
+          employee.id = id;
+        }
+        delete employee.idBox;
+      }
       const image = await crop(employee.nameBox, false);
       const result = await ocr.recognize(image, { tessedit_pageseg_mode: '6' });
       const name = result.data.text.trim().replace(/\s+/g, ' ');
@@ -282,7 +299,13 @@ function mergeScans(scans) {
     for (const [key, value] of Object.entries(scan.metadata)) if (value) result.metadata[key] = value;
     for (const category of scan.categories) {
       const previous = categories.get(category.id);
-      categories.set(category.id, previous ? { ...previous, ...category, hasDetails: previous.hasDetails || category.hasDetails } : category);
+      categories.set(category.id, previous ? {
+        ...category,
+        actual: category.actual ?? previous.actual,
+        target: category.target ?? previous.target,
+        projected: category.projected ?? previous.projected,
+        hasDetails: previous.hasDetails || category.hasDetails,
+      } : category);
     }
     for (const employee of scan.employees) {
       const previous = employees.get(employee.id);
@@ -293,6 +316,7 @@ function mergeScans(scans) {
   const aliases = new Map();
   for (const employee of employees.values()) {
     const fragment = employee.id.startsWith('partial:') ? employee.id.split(':')[1] : employee.id;
+    if (!fragment) continue;
     const matches = [...employees.values()].filter(candidate => /^\d{4,7}$/.test(candidate.id) &&
       candidate.id.length > fragment.length && normalizedName(candidate.name) === normalizedName(employee.name) &&
       (candidate.id.startsWith(fragment) || (employee.id.startsWith('partial:') && candidate.id.endsWith(fragment))));

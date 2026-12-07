@@ -66,6 +66,20 @@ test('merges repeated scans by category and employee', () => {
   assert.equal(merged.employees[0].name, 'Đinh Thu Trang');
 });
 
+test('accepts a mobile crop with a partially read ID label and wider KPI columns', () => {
+  const data = parseScreenshot([
+    line('CHƯƠNG TRINH', 65, 295, 1), line('TARGET', 465, 299, 2),
+    line('Loa', 75, 379, 3), line('1.38', 387, 388, 4), line('11.70', 521, 388, 5),
+    line('54%', 739, 388, 6), line('Phạm Văn Minh', 115, 566, 7), line('d: 90123', 120, 595, 8),
+    line('1.38', 386, 575, 9), line('1.95', 520, 575, 10), line('70.8%', 616, 575, 11),
+    line('323.7%', 704, 575, 12),
+  ].join('\n'), 868);
+  assert.equal(data.categories[0].label, 'Loa');
+  assert.equal(data.records[0].target, 1.95);
+  assert.equal(data.records[0].projected, 323.7);
+  assert.ok(data.employees[0].idBox);
+});
+
 test('exports the reference layout with numeric percentages and blank collapsed detail', async () => {
   const data = parseScreenshot(fixture(), 2126);
   data.metadata.shop = 'Siêu thị Nhập Tay';
