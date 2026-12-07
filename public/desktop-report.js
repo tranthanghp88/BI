@@ -12,20 +12,31 @@
     profit: 'Hoàn thành LNQĐ (%)',
     ebill: 'Tỷ lệ E-bill (%)',
   };
+  const goalFields = {
+    weekRange: ['Giai đoạn tuần', '07/12 – 13/12'],
+    weekGoal: ['Mục tiêu doanh thu tuần', '≥ 100%'],
+    weekDaily: ['Doanh thu bình quân/ngày', 'Tăng 130%'],
+    monthRemaining: ['Cần đạt thêm', '2.490 tr'],
+    monthDaily: ['Bình quân/ngày', '99,6 tr'],
+    monthGoal: ['Mục tiêu doanh thu tháng', '3.364 tr'],
+  };
   const panel = document.createElement('section');
   panel.className = 'dashboard upload-card';
   panel.innerHTML = `
     <div class="section-heading">
       <h2><button class="button secondary" type="button" data-control="toggle" aria-expanded="false">Báo cáo tổng hợp</button></h2>
     </div>
-    <form id="desktopReportForm" class="hidden">
+    <form id="desktopReportForm" class="hidden" novalidate>
+      <div class="dashboard-fields">
+        <label>Mẫu xuất ảnh<select name="reportType"><option value="store">Kết quả siêu thị</option><option value="employee">KPI nhân viên</option></select></label>
+      </div>
       <div class="dashboard-fields">
         <label>Tên siêu thị<input name="shop" required maxlength="100"></label>
         <label>Kỳ báo cáo<input name="period" placeholder="Tháng 12/2026" required maxlength="40"></label>
         <label>Ngày chốt số<input name="date" type="date" required></label>
         <label>Tiến độ tháng<input name="progress" placeholder="6/31" maxlength="5" pattern="[0-9]{1,2}/[0-9]{2}"></label>
       </div>
-      <section>
+      <section data-store>
         <h3>Doanh thu siêu thị</h3>
         <div class="action-buttons">
           <label>Ảnh doanh thu <input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
@@ -41,18 +52,23 @@
         <div class="action-buttons">
           <button class="button secondary" type="button" data-control="import">Lấy KPI từ bảng đã quét</button>
           <button class="button secondary" type="button" data-control="add">Thêm nhân viên</button>
-          <label>Xếp hạng theo <select name="rank"><option value="revenue">Doanh thu quy đổi</option><option value="revenueRate">% hoàn thành target doanh thu</option><option value="bill">Số bill</option></select></label>
+          <label data-employee class="hidden">Xếp hạng theo <select name="rank"><option value="revenue">Doanh thu quy đổi</option><option value="revenueRate">% hoàn thành target doanh thu</option><option value="bill">Số bill</option></select></label>
         </div>
         <p data-control="kpiStatus" class="status" role="status"></p>
-        <div class="table-scroll"><table><thead><tr><th>ID</th><th>Nhân viên</th><th>Target DT (triệu)</th><th>DT quy đổi (triệu)</th><th>Số bill</th><th></th></tr></thead><tbody data-control="employees"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>ID</th><th>Nhân viên</th><th data-employee class="hidden">Target DT (triệu)</th><th>DT quy đổi (triệu)</th><th data-employee class="hidden">Số bill</th><th></th></tr></thead><tbody data-control="employees"></tbody></table></div>
       </section>
-      <section>
+      <section data-store>
         <h3>Cơ cấu doanh thu theo ngành hàng</h3>
         <p class="dashboard-hint">Nhập doanh thu quy đổi (triệu đồng) của từng ngành để vẽ biểu đồ. Mỗi khoản doanh thu chỉ tính một lần.</p>
-        <div class="table-scroll"><table><thead><tr><th>Ngành hàng</th><th>Doanh thu quy đổi (triệu)</th><th></th></tr></thead><tbody data-control="mixRows"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th>Ngành hàng</th><th>Doanh thu quy đổi (triệu)</th><th>% HT target</th><th></th></tr></thead><tbody data-control="mixRows"></tbody></table></div>
         <button class="button secondary dashboard-add" type="button" data-control="addMix">Thêm ngành hàng</button>
       </section>
-      <div class="dashboard-fields">
+      <section data-store>
+        <h3>Mục tiêu tuần và tháng</h3>
+        <div class="dashboard-fields">${Object.entries(goalFields).map(([key, [label, example]]) =>
+          `<label>${label}<input name="${key}" placeholder="${example}" maxlength="42"></label>`).join('')}</div>
+      </section>
+      <div class="dashboard-fields" data-store>
         <label>Đánh giá<textarea name="assessment" rows="4" maxlength="2000"></textarea></label>
         <label>Hành động<textarea name="actions" rows="4" maxlength="2000"></textarea></label>
       </div>
@@ -96,7 +112,12 @@
           field.inputMode = 'numeric';
         }
       }
-      row.insertCell().append(field);
+      const cell = row.insertCell();
+      cell.append(field);
+      if (key === 'revenueTarget' || key === 'bill') {
+        cell.dataset.employee = '';
+        cell.classList.toggle('hidden', input('reportType').value === 'store');
+      }
     }
     addRemoveButton(row);
   }
@@ -120,8 +141,13 @@
     revenue.type = 'number';
     revenue.min = '0';
     revenue.step = 'any';
+    const rate = document.createElement('input');
+    rate.setAttribute('aria-label', '% HT target ngành hàng');
+    rate.type = 'number';
+    rate.step = 'any';
     row.insertCell().append(name);
     row.insertCell().append(revenue);
+    row.insertCell().append(rate);
     addRemoveButton(row);
     name.focus();
   }
@@ -185,7 +211,7 @@
     }
   }
 
-  function reportData() {
+  function reportData(type) {
     const people = employees();
     if (people.some(person => !person.name)) throw new Error('Nhập tên cho từng dòng nhân viên.');
     const ids = people.map(person => person.id).filter(Boolean);
@@ -201,14 +227,15 @@
     }
     const record = (person, category) => records.get(JSON.stringify([person.id, category]));
     const score = person => {
+      if (type === 'store') return person.revenue;
       if (selectedCategory) return record(person, selectedCategory)?.projected ?? null;
       return rank.value === 'revenueRate' ? revenueRate(person) : person[rank.value];
     };
     people.sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity) || a.name.localeCompare(b.name, 'vi'));
-    const mix = Array.from(control('mixRows').rows, row => {
-      const [name, revenue] = row.querySelectorAll('input');
-      return { name: name.value.trim(), revenue: revenue.valueAsNumber };
-    }).filter(item => item.name || Number.isFinite(item.revenue));
+    const mix = type === 'store' ? Array.from(control('mixRows').rows, row => {
+      const [name, revenue, rate] = row.querySelectorAll('input');
+      return { name: name.value.trim(), revenue: revenue.valueAsNumber, rate: rate.valueAsNumber };
+    }).filter(item => item.name || Number.isFinite(item.revenue) || Number.isFinite(item.rate)) : [];
     if (mix.some(item => !item.name || !Number.isFinite(item.revenue))) {
       throw new Error('Điền đủ tên và doanh thu cho từng ngành hàng của biểu đồ.');
     }
@@ -227,15 +254,16 @@
     return {
       shop, period, date: input('date').value.split('-').reverse().join('/'), progress,
       values, people, categories, score, record, mix, rankLabel: rank.selectedOptions[0].textContent,
+      goals: Object.fromEntries(Object.keys(goalFields).map(key => [key, input(key).value.trim()])),
       assessment: input('assessment').value.trim(), actions: input('actions').value.trim(),
     };
   }
 
-  function render(report) {
-    const width = 1280;
+  function render(report, type) {
+    const width = type === 'store' ? 1536 : 1280;
     const margin = 36;
     const content = width - 2 * margin;
-    const navy = '#103572';
+    const navy = '#083a8d';
     const muted = '#475a72';
     const yellow = '#ffcf36';
     const commands = [];
@@ -279,12 +307,23 @@
       });
     }
     const number = (value, unit = '') => Number.isFinite(value) ? format.format(value) + unit : '—';
-    const heading = wrap(report.shop, content, 36, true);
-    const banner = 122 + 42 * heading.length;
-    rect(0, 0, width, banner, navy);
-    text('BÁO CÁO TỔNG HỢP KPI', margin, 26, 27, 'white', true);
-    heading.forEach((line, index) => text(line, margin, 62 + 42 * index, 36, yellow, true));
-    text(`${report.period}  •  Chốt số ${report.date}${report.progress ? `  •  Tiến độ ${report.progress} ngày` : ''}`, margin, banner - 48, 19, 'white');
+    const heading = wrap(report.shop, content - 350, 36, true);
+    const banner = 93 + 42 * heading.length;
+    commands.push(() => {
+      const gradient = ctx.createLinearGradient(0, 0, width, banner);
+      gradient.addColorStop(0, '#062961');
+      gradient.addColorStop(1, '#0872d5');
+      ctx.fillStyle = gradient;
+      ctx.fillRect(0, 0, width, banner);
+    });
+    text(type === 'store' ? 'BÁO CÁO KẾT QUẢ SIÊU THỊ' : 'BÁO CÁO KPI NHÂN VIÊN', margin, 15, 25, 'white', true);
+    heading.forEach((line, index) => text(line, margin, 44 + 42 * index, 36, yellow, true));
+    const periodLines = wrap(report.period, 300, 19, true);
+    rect(width - margin - 324, 18, 324, Math.max(39, 14 + periodLines.length * 22), yellow);
+    periodLines.forEach((line, index) => text(line, width - margin - 307, 24 + index * 22, 19, '#102440', true));
+    const elapsed = report.progress ? report.progress.split('/').map(Number) : [];
+    const timing = elapsed.length ? `  •  Tiến độ ${report.progress} ngày (${Math.round(elapsed[0] / elapsed[1] * 100)}%)` : '';
+    text(`Lũy kế đến ${report.date}${timing}`, margin, banner - 40, 18, 'white');
     rect(0, banner - 6, width, 6, yellow);
     let y = banner + 24;
     const section = label => {
@@ -292,46 +331,6 @@
       text(label, margin + 14, y + 7, 19, 'white', true);
       y += 39;
     };
-    const v = report.values;
-    const actualRate = v.target > 0 ? v.actual / v.target * 100 : NaN;
-    const forecastRate = Number.isFinite(v.forecastRate) ? v.forecastRate : v.target > 0 ? v.forecast / v.target * 100 : NaN;
-    const cards = [
-      ['Doanh thu lũy kế', v.actual, ' tr'],
-      ['Target tháng', v.target, ' tr'],
-      ['Hoàn thành lũy kế', actualRate, '%'],
-      ['Doanh thu dự kiến', v.forecast, ' tr'],
-      ['Hoàn thành dự kiến', forecastRate, '%'],
-      ...Object.entries(fields).filter(([key]) => !['actual', 'target', 'forecast', 'forecastRate'].includes(key))
-        .map(([key, label]) => [label.replace(/ \((%|triệu)\)$/, ''), v[key], key === 'loan' ? ' tr' : '%']),
-    ].filter(([, value]) => Number.isFinite(value));
-    if (cards.length) {
-      section('DOANH THU SIÊU THỊ');
-      const cell = content / 4;
-      cards.forEach(([label, value, unit], index) => {
-        const x = margin + cell * (index % 4);
-        const top = y + Math.floor(index / 4) * 91;
-        rect(x + 3, top + 4, cell - 6, 81, 'white');
-        wrap(label, cell - 30, 17).slice(0, 2).forEach((line, i) => text(line, x + 15, top + 9 + i * 18, 17, muted));
-        const color = value < 0 || (label === 'Hoàn thành dự kiến' && value < 100) ? '#ad2235' : value >= 100 && unit === '%' ? '#18704b' : navy;
-        text(number(value, unit), x + 15, top + 43, 26, color, true);
-      });
-      y += Math.ceil(cards.length / 4) * 91 + 20;
-    }
-
-    if (Number.isFinite(actualRate) && Number.isFinite(forecastRate)) {
-      section('TIẾN ĐỘ SO VỚI TARGET THÁNG');
-      const barStart = margin + 240;
-      const barWidth = content - 370;
-      for (const [label, rate, color] of [['Lũy kế', actualRate, '#1672d1'], ['Dự kiến', forecastRate, '#18704b']]) {
-        text(label, margin + 14, y + 8, 17, navy, true);
-        rect(barStart, y + 13, barWidth, 10, '#dce6f3');
-        rect(barStart, y + 13, barWidth * Math.max(0, Math.min(100, rate)) / 100, 10, color);
-        text(number(rate, '%'), barStart + barWidth + 16, y + 8, 17, navy, true);
-        y += 36;
-      }
-      y += 16;
-    }
-
     const medals = [
       ['#ffcf36', '#705107'],
       ['#dce6ef', '#445874'],
@@ -379,48 +378,11 @@
       y += 20;
     }
 
-    const mixTotal = report.mix.reduce((sum, item) => sum + item.revenue, 0);
-    if (mixTotal > 0) {
-      section('CƠ CẤU DOANH THU QUY ĐỔI THEO NGÀNH HÀNG');
-      const left = margin + 25;
-      const center = left + 144;
-      const colors = ['#1268c4', '#00846d', '#ed9b0e', '#ba4262', '#554dad', '#187eac', '#6e741f'];
-      const legend = report.mix.filter(item => item.revenue > 0).map((item, index) => ({
-        ...item,
-        color: colors[index] || `hsl(${(index * 137.5) % 360} 63% 43%)`,
-        lines: wrap(item.name, 487, 17),
-      }));
-      const chartHeight = Math.max(270, legend.reduce((sum, item) => sum + Math.max(32, item.lines.length * 21 + 8), 0) + 52);
-      const centerY = y + chartHeight / 2;
-      rect(margin, y, content, chartHeight, '#fff');
-      let angle = -Math.PI / 2;
-      let rowY = y + 44;
-      text('Ngành hàng', left + 333, y + 14, 16, muted, true);
-      text('Doanh thu', width - 310, y + 14, 16, muted, true);
-      text('Tỷ trọng', width - 150, y + 14, 16, muted, true);
-      for (const item of legend) {
-        const share = item.revenue / mixTotal;
-        const end = angle + share * 2 * Math.PI;
-        sector(center, centerY, 104, angle, end, item.color);
-        angle = end;
-        sector(left + 320, rowY + 9, 6, 0, 2 * Math.PI, item.color);
-        item.lines.forEach((line, index) => text(line, left + 333, rowY + index * 21, 17, navy, true));
-        text(number(item.revenue, ' tr'), width - 310, rowY, 17, navy);
-        text(number(share * 100, '%'), width - 150, rowY, 17, navy, true);
-        rowY += Math.max(32, item.lines.length * 21 + 8);
-      }
-      sector(center, centerY, 72, 0, 2 * Math.PI, '#fff');
-      const totalText = number(mixTotal, ' tr');
-      ctx.font = '700 22px "Segoe UI", sans-serif';
-      text(totalText, center - ctx.measureText(totalText).width / 2, centerY - 20, 22, navy, true);
-      ctx.font = '400 14px "Segoe UI", sans-serif';
-      const caption = 'Tổng đã nhập';
-      text(caption, center - ctx.measureText(caption).width / 2, centerY + 10, 14, muted);
-      y += chartHeight + 20;
-    }
-
     const personName = person => person.id ? `${person.id} - ${person.name}` : person.name;
-    if (report.people.length) {
+    if (type === 'store') {
+      y = drawStore(y);
+    } else {
+      if (!report.people.length) throw new Error('Nhập hoặc lấy dữ liệu nhân viên từ bảng đã quét.');
       section('KPI NHÂN VIÊN');
       wrap(`Xếp theo ${report.rankLabel}`, content, 17).forEach(line => {
         text(line, margin + 10, y + 5, 17, muted);
@@ -463,15 +425,6 @@
         );
       }
     }
-    for (const [title, value] of [['ĐÁNH GIÁ', report.assessment], ['HÀNH ĐỘNG', report.actions]]) {
-      if (!value) continue;
-      section(title);
-      const lines = wrap(value, content - 28, 19);
-      rect(margin, y, content, lines.length * 26 + 16, 'white');
-      lines.forEach((line, i) => text(line, margin + 14, y + 8 + i * 26, 19));
-      y += lines.length * 26 + 36;
-    }
-    if (!cards.length && !report.people.length && !report.assessment && !report.actions && mixTotal <= 0) throw new Error('Nhập dữ liệu để lập báo cáo.');
     if (y > 16000) throw new Error('Ảnh quá dài. Hãy giảm số nhân viên hoặc ngành hàng đã chọn.');
     canvas.width = width;
     canvas.height = y + 8;
@@ -479,6 +432,178 @@
     ctx.fillRect(0, 0, width, canvas.height);
     commands.forEach(draw => draw());
     canvas.classList.remove('hidden');
+
+    function drawStore(top) {
+      const gutter = 14;
+      const third = (content - 2 * gutter) / 3;
+      const half = (content - gutter) / 2;
+      const xs = [margin, margin + third + gutter, margin + 2 * (third + gutter)];
+      const valueColor = value => value >= 100 ? '#08733b' : value >= 80 ? '#ad6108' : '#b72535';
+      const revenues = report.people.filter(person => Number.isFinite(person.revenue));
+      const totals = report.values;
+      const mixTotal = report.mix.reduce((sum, item) => sum + item.revenue, 0);
+      const hasGoals = Object.values(report.goals).some(Boolean);
+      if (!Object.values(totals).some(Number.isFinite) && !revenues.length && !report.mix.length &&
+          !hasGoals && !report.assessment && !report.actions) {
+        throw new Error('Nhập số liệu, mục tiêu hoặc nhận xét để lập báo cáo siêu thị.');
+      }
+
+      function card(x, at, w, h, title, bar = yellow) {
+        commands.push(() => {
+          ctx.beginPath();
+          ctx.roundRect(x, at, w, h, 14);
+          ctx.fillStyle = '#ffffff';
+          ctx.fill();
+          ctx.strokeStyle = '#82b7eb';
+          ctx.lineWidth = 1.3;
+          ctx.stroke();
+          ctx.save();
+          ctx.clip();
+          ctx.fillStyle = bar;
+          ctx.fillRect(x, at, w, 37);
+          ctx.restore();
+        });
+        text(title, x + 14, at + 7, 18, bar === navy ? '#fff' : navy, true);
+      }
+
+      function figure(label, value, x, at, w, color = navy, size = 32) {
+        text(label, x, at, 15, muted, true);
+        wrap(value, w, size, true).forEach((line, i) => text(line, x, at + 22 + i * (size + 4), size, color, true));
+      }
+
+      const firstHeight = 154;
+      card(xs[0], top, third, firstHeight, 'DOANH THU TOÀN SIÊU THỊ', '#d6ebff');
+      figure('Lũy kế quy đổi', number(totals.actual, ' tr'), xs[0] + 16, top + 50, 198, '#b72535', 35);
+      const forecastRate = Number.isFinite(totals.forecastRate) ? totals.forecastRate : totals.target > 0 ? totals.forecast / totals.target * 100 : NaN;
+      [
+        `DT dự kiến: ${number(totals.forecast, ' tr')}`,
+        `Target tháng: ${number(totals.target, ' tr')}`,
+        `HT dự kiến: ${number(forecastRate, '%')}`,
+      ].forEach((line, index) => text(line, xs[0] + 229, top + 47 + index * 26, 17, index === 2 && Number.isFinite(forecastRate) ? valueColor(forecastRate) : navy, true));
+      card(xs[1], top, third, firstHeight, 'HIỆU QUẢ KINH DOANH', '#d6ebff');
+      [[totals.growth3m, 'TT so với TB 3 tháng'], [totals.ssg, 'SSG lũy kế']].forEach(([value, label], index) => {
+        const formatted = (value > 0 ? '+' : '') + number(value, '%');
+        figure(label, formatted, xs[1] + 16 + index * (third / 2), top + 50, third / 2 - 24, value < 0 ? '#b72535' : value > 0 ? '#08733b' : navy);
+      });
+      card(xs[2], top, third, firstHeight, 'HIỆU QUẢ KHÁC', '#d6ebff');
+      const extra = [
+        ['TLPVTC lũy kế', totals.conversion, '%'], ['Hoàn thành LNQĐ', totals.profit, '%'],
+        ['Tỷ lệ E-bill', totals.ebill, '%'], ['Tỷ trọng trả chậm', totals.installment, '%'],
+        ['DT quy đổi khoản vay', totals.loan, ' tr'],
+      ].filter(([, value], index) => index < 3 || Number.isFinite(value));
+      extra.forEach(([label, value, unit], index) =>
+        text(`${label}: ${number(value, unit)}`, xs[2] + 16, top + 43 + index * 20, 17, navy, true));
+      top += firstHeight + gutter;
+
+      const leftWidth = 2 * third + gutter;
+      const employeeRows = revenues.map(person => wrap(personName(person), leftWidth - 285, 18, true));
+      const notes = [['Đánh giá', report.assessment], ['Hành động', report.actions]].filter(([, value]) => value)
+        .map(([label, value]) => [label, wrap(value, third - 32, 16)]);
+      const resultHeight = Math.max(130,
+        78 + employeeRows.reduce((sum, lines) => sum + Math.max(36, lines.length * 22 + 12), 0),
+        52 + notes.reduce((sum, [, lines]) => sum + 30 + lines.length * 21, 0));
+      card(margin, top, leftWidth, resultHeight, 'DOANH THU QUY ĐỔI THEO NHÂN VIÊN', navy);
+      card(xs[2], top, third, resultHeight, 'NHẬN XÉT & HÀNH ĐỘNG');
+      text('Hạng', margin + 16, top + 45, 15, muted, true);
+      text('Nhân viên', margin + 85, top + 45, 15, muted, true);
+      text('Doanh thu quy đổi (triệu)', margin + leftWidth - 202, top + 45, 15, muted, true);
+      if (!revenues.length) text('Chưa nhập doanh thu nhân viên.', margin + 16, top + 80, 17, muted);
+      let rowY = top + 69;
+      let previousRevenue;
+      let rank = 0;
+      employeeRows.forEach((lines, index) => {
+        const person = revenues[index];
+        if (person.revenue !== previousRevenue) rank = index + 1;
+        previousRevenue = person.revenue;
+        const h = Math.max(36, lines.length * 22 + 12);
+        if (index % 2 === 0) rect(margin + 1, rowY, leftWidth - 2, h, '#edf5ff');
+        const badge = medals[rank - 1];
+        if (badge) sector(margin + 34, rowY + 17, 12, 0, Math.PI * 2, badge[0]);
+        text(String(rank), margin + 29, rowY + 7, 16, badge?.[1] || navy, true);
+        lines.forEach((line, i) => text(line, margin + 85, rowY + 6 + i * 22, 18, navy, true));
+        text(number(person.revenue), margin + leftWidth - 202, rowY + 6, 20, navy, true);
+        rowY += h;
+      });
+      rowY = top + 46;
+      if (!notes.length) text('—', xs[2] + 16, rowY, 16, muted);
+      for (const [label, lines] of notes) {
+        text(label, xs[2] + 16, rowY, 16, '#0757ad', true);
+        lines.forEach((line, i) => text(line, xs[2] + 16, rowY + 24 + i * 21, 16));
+        rowY += 30 + lines.length * 21;
+      }
+      top += resultHeight + gutter;
+
+      const palette = ['#1375dc', '#008f65', '#f7c323', '#e54b5b', '#7555c9', '#48a8d6', '#496479'];
+      const items = report.mix.map((item, index) => ({
+        ...item, color: palette[index] || `hsl(${index * 137.5 % 360} 60% 48%)`,
+        share: mixTotal > 0 ? item.revenue / mixTotal * 100 : NaN,
+        lines: wrap(item.name, 173, 15, true),
+      }));
+      const middleHeight = Math.max(245, 76 + items.reduce((sum, item) => sum + Math.max(29, item.lines.length * 19 + 8), 0));
+      card(xs[0], top, third, middleHeight, 'DOANH THU THEO NGÀNH HÀNG');
+      card(xs[1], top, third, middleHeight, 'HIỆU QUẢ KHAI THÁC');
+      card(xs[2], top, third, middleHeight, 'CƠ CẤU DOANH THU NGÀNH HÀNG');
+      [['Ngành hàng', 12], ['DT (triệu)', 197], ['Tỷ trọng', 293], ['% HT', 389]]
+        .forEach(([label, x]) => text(label, xs[0] + x, top + 44, 14, muted, true));
+      rowY = top + 65;
+      const centerX = xs[2] + 106;
+      const centerY = top + 139;
+      let angle = -Math.PI / 2;
+      for (const [index, item] of items.entries()) {
+        const h = Math.max(29, item.lines.length * 19 + 8);
+        if (index % 2 === 0) rect(xs[0] + 1, rowY, third - 2, h, '#edf5ff');
+        item.lines.forEach((line, i) => {
+          text(line, xs[0] + 12, rowY + 4 + i * 19, 15, navy, true);
+          text(line, xs[1] + 12, rowY + 4 + i * 19, 15);
+          text(line, xs[2] + 222, rowY + 4 + i * 19, 15);
+        });
+        text(number(item.revenue), xs[0] + 197, rowY + 4, 15, navy, true);
+        text(number(item.share, '%'), xs[0] + 293, rowY + 4, 15);
+        text(number(item.rate, '%'), xs[0] + 389, rowY + 4, 15, Number.isFinite(item.rate) ? valueColor(item.rate) : muted, true);
+        rect(xs[1] + 196, rowY + 9, 172, 9, '#dce9f7');
+        if (Number.isFinite(item.rate)) rect(xs[1] + 196, rowY + 9, 172 * Math.max(0, Math.min(item.rate, 100)) / 100, 9, valueColor(item.rate));
+        text(number(item.rate, '%'), xs[1] + 379, rowY + 4, 15, Number.isFinite(item.rate) ? valueColor(item.rate) : muted, true);
+        sector(xs[2] + 208, rowY + 12, 6, 0, 2 * Math.PI, item.color);
+        text(number(item.share, '%'), xs[2] + 410, rowY + 4, 15, navy, true);
+        if (item.share > 0) {
+          const end = angle + item.share * Math.PI / 50;
+          sector(centerX, centerY, 80, angle, end, item.color);
+          angle = end;
+        }
+        rowY += h;
+      }
+      if (mixTotal > 0) {
+        sector(centerX, centerY, 55, 0, 2 * Math.PI, '#fff');
+        const total = number(mixTotal, ' tr');
+        ctx.font = '700 20px "Segoe UI", sans-serif';
+        text(total, centerX - ctx.measureText(total).width / 2, centerY - 18, 20, navy, true);
+        text('Đã nhập', centerX - 25, centerY + 8, 14, muted);
+      } else {
+        text('Chưa có doanh thu để vẽ biểu đồ.', xs[2] + 16, top + 41, 15, muted);
+      }
+      if (!items.length) {
+        text('Chưa nhập doanh thu ngành hàng.', xs[0] + 12, rowY + 4, 15, muted);
+        text('Chưa nhập % HT của từng ngành.', xs[1] + 12, rowY + 4, 15, muted);
+      }
+      top += middleHeight + gutter;
+
+      const goals = report.goals;
+      const weekTitle = goals.weekRange ? `MỤC TIÊU TUẦN NÀY · ${goals.weekRange}` : 'MỤC TIÊU TUẦN NÀY';
+      const goalHeight = 176;
+      card(margin, top, half, goalHeight, weekTitle, navy);
+      card(margin + half + gutter, top, half, goalHeight, 'MỤC TIÊU ĐẾN CUỐI THÁNG', '#d6ebff');
+      function goalRow(x, metrics) {
+        const w = half / metrics.length;
+        metrics.forEach(([label, value, color], index) => {
+          if (index) rect(x + index * w, top + 56, 1, goalHeight - 75, '#bfd2e9');
+          figure(label, value || '—', x + index * w + 16, top + 55, w - 32, color, 27);
+        });
+      }
+      goalRow(margin, [['Doanh thu tuần', goals.weekGoal, '#08733b'], ['Bình quân/ngày', goals.weekDaily, '#08733b']]);
+      goalRow(margin + half + gutter, [['Cần đạt thêm', goals.monthRemaining, '#b72535'],
+        ['Bình quân/ngày', goals.monthDaily, '#b72535'], ['Mục tiêu tháng', goals.monthGoal, navy]]);
+      return top + goalHeight + 12;
+    }
   }
 
   control('toggle').addEventListener('click', () => {
@@ -489,17 +614,32 @@
   control('import').addEventListener('click', importKpi);
   control('add').addEventListener('click', () => addEmployee());
   control('addMix').addEventListener('click', addMixRow);
+  input('reportType').addEventListener('change', () => {
+    const store = input('reportType').value === 'store';
+    panel.querySelectorAll('[data-store]').forEach(element => element.classList.toggle('hidden', !store));
+    panel.querySelectorAll('[data-employee]').forEach(element => element.classList.toggle('hidden', store));
+    canvas.classList.add('hidden');
+    message('status', '');
+  });
   form.addEventListener('submit', async event => {
     event.preventDefault();
     try {
-      const report = reportData();
-      render(report);
+      const type = input('reportType').value;
+      const invalid = Array.from(form.elements).find(element => element.willValidate &&
+        !element.closest('.hidden') && !element.validity.valid);
+      if (invalid) {
+        invalid.reportValidity();
+        return;
+      }
+      const report = reportData(type);
+      render(report, type);
       if (event.submitter?.value === 'download') {
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        link.download = `Báo cáo KPI ${report.shop} ${report.period}.png`.replace(/[<>:"/\\|?*]/g, '-');
+        const title = type === 'store' ? 'Kết quả siêu thị' : 'KPI nhân viên';
+        link.download = `${title} ${report.shop} ${report.period}.png`.replace(/[<>:"/\\|?*]/g, '-');
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10000);
       } else {
