@@ -127,12 +127,16 @@ function parseMobileTable(lines, width) {
     const target = read(0.51, 0.665, parseNumber);
     const completion = read(0.665, 0.78, parsePercent);
     const projected = read(0.78, 0.905, parsePercent);
-    const heading = cleanMobileHeading(text(0.07, 0.10).filter(line => line.top < top + width * 0.026).map(line => line.text).join(' '));
+    const headingText = text(0.07, 0.10).filter(line => line.top < top + width * 0.026).map(line => line.text).join(' ');
+    const heading = cleanMobileHeading(headingText);
     const shopLines = text(0.10, 0.122).filter(line => !/^(?:DT|ĐT|OT|SL)$/i.test(line.text));
     if (heading) {
       const id = heading.toLocaleLowerCase('vi');
       category = categories.get(id) || { id, label: heading, hasDetails: false };
       Object.assign(category, { actual, target, projected });
+      const unitLabel = [headingText, ...text(0.10, 0.35).map(line => line.text)].join(' ');
+      if (/\bSL\b/i.test(unitLabel)) category.unit = 'quantity';
+      else if (/\b(?:DT|ĐT)\b/i.test(unitLabel)) category.unit = 'revenue';
       if (actual === null) {
         category.actualBox = { left: Math.round(width * 0.355), top: Math.round(top - width * 0.008),
           width: Math.round(width * 0.134), height: Math.round(width * 0.035) };
@@ -140,6 +144,10 @@ function parseMobileTable(lines, width) {
       categories.set(id, category);
     } else if (shopLines.length) {
       if (!metadata.shop) metadata.shop = shopLines.map(line => line.text).join(' ').replace(/\s+/g, ' ');
+      if (category && /[\p{L}\p{N}]+_[\p{L}\p{N}]+_/u.test(shopLines[0].text) && Number.isFinite(actual)) {
+        category.shopActual = actual;
+        category.shopTarget = target;
+      }
       if (category && actual !== null && category.actual === actual && target !== null) {
         category.target = target;
       }
@@ -304,6 +312,9 @@ function mergeScans(scans) {
         actual: category.actual ?? previous.actual,
         target: category.target ?? previous.target,
         projected: category.projected ?? previous.projected,
+        shopActual: category.shopActual ?? previous.shopActual,
+        shopTarget: category.shopActual != null ? category.shopTarget : previous.shopTarget,
+        unit: category.unit ?? previous.unit,
         hasDetails: previous.hasDetails || category.hasDetails,
       } : category);
     }

@@ -69,12 +69,16 @@ test('merges repeated scans by category and employee', () => {
 test('accepts a mobile crop with a partially read ID label and wider KPI columns', () => {
   const data = parseScreenshot([
     line('CHƯƠNG TRINH', 65, 295, 1), line('TARGET', 465, 299, 2),
-    line('Loa', 75, 379, 3), line('1.38', 387, 388, 4), line('11.70', 521, 388, 5),
+    line('Loa DT', 75, 379, 3), line('1.38', 387, 388, 4), line('11.70', 521, 388, 5),
+    line('DMM_HPH_NDS', 96, 450, 13), line('1.23', 387, 461, 14), line('10.25', 521, 461, 15),
     line('54%', 739, 388, 6), line('Phạm Văn Minh', 115, 566, 7), line('d: 90123', 120, 595, 8),
     line('1.38', 386, 575, 9), line('1.95', 520, 575, 10), line('70.8%', 616, 575, 11),
     line('323.7%', 704, 575, 12),
   ].join('\n'), 868);
   assert.equal(data.categories[0].label, 'Loa');
+  assert.equal(data.categories[0].unit, 'revenue');
+  assert.equal(data.categories[0].shopActual, 1.23);
+  assert.equal(data.categories[0].shopTarget, 10.25);
   assert.equal(data.records[0].target, 1.95);
   assert.equal(data.records[0].projected, 323.7);
   assert.ok(data.employees[0].idBox);

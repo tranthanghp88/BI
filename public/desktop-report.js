@@ -52,16 +52,21 @@
         <div class="action-buttons">
           <button class="button secondary" type="button" data-control="import">Lấy KPI từ bảng đã quét</button>
           <button class="button secondary" type="button" data-control="add">Thêm nhân viên</button>
+          <label data-employee class="hidden">Target QĐ chung (triệu)<input name="commonTarget" type="number" min="0" step="any"></label>
           <label data-employee class="hidden">Xếp hạng theo <select name="rank"><option value="revenue">Doanh thu quy đổi</option><option value="revenueRate">% hoàn thành target doanh thu</option><option value="bill">Số bill</option></select></label>
         </div>
         <p data-control="kpiStatus" class="status" role="status"></p>
-        <div class="table-scroll"><table><thead><tr><th>ID</th><th>Nhân viên</th><th data-employee class="hidden">Target DT (triệu)</th><th>DT quy đổi (triệu)</th><th data-employee class="hidden">Số bill</th><th></th></tr></thead><tbody data-control="employees"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th class="dashboard-user">USER</th><th>Nhân viên</th><th data-employee class="hidden">Target QĐ (triệu)</th><th>Lũy kế QĐ (triệu)</th><th data-employee class="hidden">Tổng bill</th><th data-employee class="hidden">Tỷ trọng (%)</th><th></th></tr></thead><tbody data-control="employees"></tbody></table></div>
       </section>
       <section data-store>
         <h3>Cơ cấu doanh thu theo ngành hàng</h3>
-        <p class="dashboard-hint">Nhập doanh thu quy đổi (triệu đồng) của từng ngành để vẽ biểu đồ. Mỗi khoản doanh thu chỉ tính một lần.</p>
-        <div class="table-scroll"><table><thead><tr><th>Ngành hàng</th><th>Doanh thu quy đổi (triệu)</th><th>% HT target</th><th></th></tr></thead><tbody data-control="mixRows"></tbody></table></div>
-        <button class="button secondary dashboard-add" type="button" data-control="addMix">Thêm ngành hàng</button>
+        <p class="dashboard-hint">Đối chiếu số và đơn vị sau khi lấy dữ liệu. Chỉ tích các ngành có doanh thu không trùng nhau để tính tỷ trọng và vẽ biểu đồ.</p>
+        <div class="table-scroll"><table><thead><tr><th>Ngành hàng</th><th>Doanh thu quy đổi (triệu)</th><th>% HT target</th><th>Vẽ biểu đồ</th><th></th></tr></thead><tbody data-control="mixRows"></tbody></table></div>
+        <div class="action-buttons dashboard-add">
+          <button class="button secondary" type="button" data-control="importMix">Lấy tổng ngành hàng từ bảng đã quét</button>
+          <button class="button secondary" type="button" data-control="addMix">Thêm ngành hàng</button>
+        </div>
+        <p data-control="mixStatus" class="status" role="status"></p>
       </section>
       <section data-store>
         <h3>Mục tiêu tuần và tháng</h3>
@@ -96,11 +101,11 @@
 
   function addEmployee(employee = {}) {
     const row = table.insertRow();
-    for (const [key, label] of Object.entries({ id: 'ID', name: 'Tên nhân viên', revenueTarget: 'Target doanh thu', revenue: 'Doanh thu', bill: 'Số bill' })) {
+    for (const [key, label] of Object.entries({ id: 'USER', name: 'Tên nhân viên', revenueTarget: 'Target QĐ', revenue: 'Lũy kế QĐ', bill: 'Tổng bill' })) {
       const field = document.createElement('input');
       field.dataset.key = key;
       field.setAttribute('aria-label', label);
-      field.value = employee[key] ?? '';
+      field.value = employee[key] ?? (key === 'revenueTarget' ? input('commonTarget').value : '');
       if (['revenue', 'bill', 'revenueTarget'].includes(key)) {
         field.type = 'number';
         field.step = key === 'bill' ? '1' : 'any';
@@ -114,12 +119,26 @@
       }
       const cell = row.insertCell();
       cell.append(field);
+      if (key === 'id') cell.className = 'dashboard-user';
       if (key === 'revenueTarget' || key === 'bill') {
         cell.dataset.employee = '';
         cell.classList.toggle('hidden', input('reportType').value === 'store');
       }
     }
+    const rate = row.insertCell();
+    rate.dataset.employee = '';
+    rate.dataset.rate = '';
+    rate.classList.toggle('hidden', input('reportType').value === 'store');
+    row.addEventListener('input', () => showEmployeeRate(row));
+    showEmployeeRate(row);
     addRemoveButton(row);
+  }
+
+  function showEmployeeRate(row) {
+    const revenue = row.querySelector('[data-key="revenue"]').valueAsNumber;
+    const revenueTarget = row.querySelector('[data-key="revenueTarget"]').valueAsNumber;
+    const rate = revenueRate({ revenue, revenueTarget });
+    row.querySelector('[data-rate]').textContent = rate === null ? '—' : format.format(rate) + '%';
   }
 
   function addRemoveButton(row) {
@@ -131,25 +150,67 @@
     row.insertCell().append(remove);
   }
 
-  function addMixRow() {
+  function addMixRow(item = {}) {
     const row = control('mixRows').insertRow();
     const name = document.createElement('input');
     name.setAttribute('aria-label', 'Tên ngành hàng doanh thu');
     name.maxLength = 100;
+    name.value = item.name ?? '';
     const revenue = document.createElement('input');
     revenue.setAttribute('aria-label', 'Doanh thu quy đổi ngành hàng');
     revenue.type = 'number';
     revenue.min = '0';
     revenue.step = 'any';
+    revenue.value = item.revenue ?? '';
     const rate = document.createElement('input');
     rate.setAttribute('aria-label', '% HT target ngành hàng');
     rate.type = 'number';
     rate.step = 'any';
+    rate.value = item.rate ?? '';
+    const include = document.createElement('input');
+    include.type = 'checkbox';
+    include.setAttribute('aria-label', 'Đưa ngành vào biểu đồ');
+    include.checked = item.include ?? true;
+    if (item.categoryId) row.dataset.categoryId = item.categoryId;
     row.insertCell().append(name);
     row.insertCell().append(revenue);
     row.insertCell().append(rate);
+    row.insertCell().append(include);
     addRemoveButton(row);
-    name.focus();
+    if (!item.name) name.focus();
+  }
+
+  function importMix(current = BIReportSession.dashboardData(), refresh = false) {
+    if (!current?.categories.length) return message('mixStatus', 'Hãy quét hoặc mở báo cáo và chọn ngành hàng cần lấy.', true);
+    const rows = Array.from(control('mixRows').rows);
+    const existing = new Set(rows.map(row => row.cells[0].firstElementChild.value.trim().toLocaleLowerCase('vi')));
+    const imported = new Map(rows.filter(row => row.dataset.categoryId).map(row => [row.dataset.categoryId, row]));
+    let added = 0;
+    let skipped = 0;
+    let updated = 0;
+    for (const category of current.categories) {
+      const revenue = category.shopActual ?? category.actual;
+      const target = Number.isFinite(category.shopActual) ? category.shopTarget : category.target;
+      if (category.unit === 'quantity' || !Number.isFinite(revenue) || revenue < 0) {
+        skipped++;
+        continue;
+      }
+      const name = category.label.trim();
+      const key = name.toLocaleLowerCase('vi');
+      const rate = target > 0 ? Number((revenue / target * 100).toFixed(2)) : null;
+      const row = imported.get(category.id);
+      if (row && refresh) {
+        row.cells[1].firstElementChild.value = revenue;
+        row.cells[2].firstElementChild.value = rate ?? '';
+        updated++;
+        continue;
+      }
+      if (!name || row || existing.has(key)) continue;
+      addMixRow({ name, revenue, rate, include: false, categoryId: category.id });
+      existing.add(key);
+      added++;
+    }
+    message('mixStatus', `Đã thêm ${added} dòng${updated ? `, cập nhật ${updated} dòng` : ''}.${skipped ? ` Bỏ qua ${skipped} nhóm tính theo số lượng hoặc thiếu doanh thu.` : ''} Chọn các dòng dùng cho biểu đồ sau khi đối chiếu số và đơn vị.`);
   }
 
   function employees() {
@@ -165,6 +226,7 @@
     const current = BIReportSession.dashboardData();
     if (!current?.employees.length) return message('kpiStatus', 'Hãy quét hoặc mở một báo cáo có nhân viên đã chọn.', true);
     kpi = current;
+    importMix(current);
     for (const field of ['shop', 'period', 'date']) {
       if (!input(field).value) input(field).value = current.metadata[field === 'date' ? 'reportDate' : field] || '';
     }
@@ -215,7 +277,7 @@
     const people = employees();
     if (people.some(person => !person.name)) throw new Error('Nhập tên cho từng dòng nhân viên.');
     const ids = people.map(person => person.id).filter(Boolean);
-    if (new Set(ids).size !== ids.length) throw new Error('Mỗi ID nhân viên chỉ được dùng một lần.');
+    if (new Set(ids).size !== ids.length) throw new Error('Mỗi USER chỉ được dùng một lần.');
     const values = Object.fromEntries(Object.keys(fields).map(key => [key, input(key).valueAsNumber]));
     const rank = input('rank');
     const categories = kpi?.categories || [];
@@ -233,8 +295,8 @@
     };
     people.sort((a, b) => (score(b) ?? -Infinity) - (score(a) ?? -Infinity) || a.name.localeCompare(b.name, 'vi'));
     const mix = type === 'store' ? Array.from(control('mixRows').rows, row => {
-      const [name, revenue, rate] = row.querySelectorAll('input');
-      return { name: name.value.trim(), revenue: revenue.valueAsNumber, rate: rate.valueAsNumber };
+      const [name, revenue, rate, include] = row.querySelectorAll('input');
+      return { name: name.value.trim(), revenue: revenue.valueAsNumber, rate: rate.valueAsNumber, include: include.checked };
     }).filter(item => item.name || Number.isFinite(item.revenue) || Number.isFinite(item.rate)) : [];
     if (mix.some(item => !item.name || !Number.isFinite(item.revenue))) {
       throw new Error('Điền đủ tên và doanh thu cho từng ngành hàng của biểu đồ.');
@@ -391,14 +453,14 @@
       let previous;
       let rank = 0;
       drawTable(
-        ['Hạng', 'Nhân viên', 'Target DT (triệu)', 'DT quy đổi (triệu)', '% HT target DT', 'Số bill'],
-        [80, 420, 175, 195, 180, content - 1050],
+        ['Hạng', 'USER', 'Nhân viên', 'Target QĐ (triệu)', 'Lũy kế QĐ (triệu)', 'Tổng bill', 'Tỷ trọng (%)'],
+        [65, 87, 385, 175, 175, 135, content - 1022],
         report.people.map((person, index) => {
           const score = report.score(person);
           if (score !== previous) rank = index + 1;
           previous = score;
-          return [score === null ? '—' : String(rank), personName(person), number(person.revenueTarget),
-            number(person.revenue), number(revenueRate(person), '%'), number(person.bill)];
+          return [score === null ? '—' : String(rank), person.id || '—', person.name, number(person.revenueTarget),
+            number(person.revenue), number(person.bill), number(revenueRate(person), '%')];
         }),
         true,
       );
@@ -416,9 +478,9 @@
         });
         y += groupHeight;
         drawTable(
-          ['Nhân viên', ...categories.flatMap(() => ['Target', 'Lũy kế', '% dự kiến'])],
-          [nameWidth, ...categories.flatMap(() => Array(3).fill(groupWidth / 3))],
-          report.people.map(person => [personName(person), ...categories.flatMap(category => {
+          ['USER', 'Nhân viên', ...categories.flatMap(() => ['Target', 'Lũy kế', '% dự kiến'])],
+          [87, nameWidth - 87, ...categories.flatMap(() => Array(3).fill(groupWidth / 3))],
+          report.people.map(person => [person.id || '—', person.name, ...categories.flatMap(category => {
             const row = report.record(person, category.id);
             return [number(row?.target), number(row?.actual), number(row?.projected, '%')];
           })]),
@@ -441,7 +503,7 @@
       const valueColor = value => value >= 100 ? '#08733b' : value >= 80 ? '#ad6108' : '#b72535';
       const revenues = report.people.filter(person => Number.isFinite(person.revenue));
       const totals = report.values;
-      const mixTotal = report.mix.reduce((sum, item) => sum + item.revenue, 0);
+      const mixTotal = report.mix.filter(item => item.include).reduce((sum, item) => sum + item.revenue, 0);
       const hasGoals = Object.values(report.goals).some(Boolean);
       if (!Object.values(totals).some(Number.isFinite) && !revenues.length && !report.mix.length &&
           !hasGoals && !report.assessment && !report.actions) {
@@ -536,7 +598,7 @@
       const palette = ['#1375dc', '#008f65', '#f7c323', '#e54b5b', '#7555c9', '#48a8d6', '#496479'];
       const items = report.mix.map((item, index) => ({
         ...item, color: palette[index] || `hsl(${index * 137.5 % 360} 60% 48%)`,
-        share: mixTotal > 0 ? item.revenue / mixTotal * 100 : NaN,
+        share: item.include && mixTotal > 0 ? item.revenue / mixTotal * 100 : NaN,
         lines: wrap(item.name, 173, 15, true),
       }));
       const middleHeight = Math.max(245, 76 + items.reduce((sum, item) => sum + Math.max(29, item.lines.length * 19 + 8), 0));
@@ -549,13 +611,13 @@
       const centerX = xs[2] + 106;
       const centerY = top + 139;
       let angle = -Math.PI / 2;
+      let legendY = rowY;
       for (const [index, item] of items.entries()) {
         const h = Math.max(29, item.lines.length * 19 + 8);
         if (index % 2 === 0) rect(xs[0] + 1, rowY, third - 2, h, '#edf5ff');
         item.lines.forEach((line, i) => {
           text(line, xs[0] + 12, rowY + 4 + i * 19, 15, navy, true);
           text(line, xs[1] + 12, rowY + 4 + i * 19, 15);
-          text(line, xs[2] + 222, rowY + 4 + i * 19, 15);
         });
         text(number(item.revenue), xs[0] + 197, rowY + 4, 15, navy, true);
         text(number(item.share, '%'), xs[0] + 293, rowY + 4, 15);
@@ -563,12 +625,14 @@
         rect(xs[1] + 196, rowY + 9, 172, 9, '#dce9f7');
         if (Number.isFinite(item.rate)) rect(xs[1] + 196, rowY + 9, 172 * Math.max(0, Math.min(item.rate, 100)) / 100, 9, valueColor(item.rate));
         text(number(item.rate, '%'), xs[1] + 379, rowY + 4, 15, Number.isFinite(item.rate) ? valueColor(item.rate) : muted, true);
-        sector(xs[2] + 208, rowY + 12, 6, 0, 2 * Math.PI, item.color);
-        text(number(item.share, '%'), xs[2] + 410, rowY + 4, 15, navy, true);
         if (item.share > 0) {
+          item.lines.forEach((line, i) => text(line, xs[2] + 222, legendY + 4 + i * 19, 15));
+          sector(xs[2] + 208, legendY + 12, 6, 0, 2 * Math.PI, item.color);
+          text(number(item.share, '%'), xs[2] + 410, legendY + 4, 15, navy, true);
           const end = angle + item.share * Math.PI / 50;
           sector(centerX, centerY, 80, angle, end, item.color);
           angle = end;
+          legendY += h;
         }
         rowY += h;
       }
@@ -577,9 +641,9 @@
         const total = number(mixTotal, ' tr');
         ctx.font = '700 20px "Segoe UI", sans-serif';
         text(total, centerX - ctx.measureText(total).width / 2, centerY - 18, 20, navy, true);
-        text('Đã nhập', centerX - 25, centerY + 8, 14, muted);
+        text('Đã chọn', centerX - 26, centerY + 8, 14, muted);
       } else {
-        text('Chưa có doanh thu để vẽ biểu đồ.', xs[2] + 16, top + 41, 15, muted);
+        text('Chưa chọn ngành có doanh thu để vẽ biểu đồ.', xs[2] + 16, top + 41, 15, muted);
       }
       if (!items.length) {
         text('Chưa nhập doanh thu ngành hàng.', xs[0] + 12, rowY + 4, 15, muted);
@@ -613,7 +677,15 @@
   control('ocr').addEventListener('click', scanRevenue);
   control('import').addEventListener('click', importKpi);
   control('add').addEventListener('click', () => addEmployee());
-  control('addMix').addEventListener('click', addMixRow);
+  control('importMix').addEventListener('click', () => importMix(BIReportSession.dashboardData(), true));
+  control('addMix').addEventListener('click', () => addMixRow());
+  input('commonTarget').addEventListener('input', event => {
+    if (!event.target.value || !event.target.validity.valid) return;
+    for (const row of table.rows) {
+      row.querySelector('[data-key="revenueTarget"]').value = event.target.value;
+      showEmployeeRate(row);
+    }
+  });
   input('reportType').addEventListener('change', () => {
     const store = input('reportType').value === 'store';
     panel.querySelectorAll('[data-store]').forEach(element => element.classList.toggle('hidden', !store));
