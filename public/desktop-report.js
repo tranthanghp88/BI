@@ -30,25 +30,18 @@
   panel.className = 'dashboard upload-card';
   panel.innerHTML = `
     <div class="section-heading">
-      <h2><button class="button secondary" type="button" data-control="toggle" aria-expanded="false">Báo cáo tổng hợp</button></h2>
+      <h2><button class="button secondary" type="button" data-control="toggle" aria-expanded="false">Lập báo cáo</button></h2>
     </div>
     <form id="desktopReportForm" class="hidden" novalidate>
       <div class="dashboard-fields">
         <label>Mẫu xuất ảnh<select name="reportType"><option value="store">Kết quả siêu thị</option><option value="employee">KPI nhân viên</option><option value="personal">Cá nhân</option></select></label>
       </div>
       <div class="dashboard-fields">
-        <label>Tên siêu thị<input name="shop" required maxlength="100"></label>
         <label>Kỳ báo cáo<input name="period" placeholder="Tháng 12/2026" required maxlength="40"></label>
-        <label>Ngày chốt số<input name="date" type="date" required></label>
-        <label>Tiến độ tháng<input name="progress" placeholder="6/31" maxlength="5" pattern="[0-9]{1,2}/[0-9]{2}"></label>
+        <label data-progress>Tiến độ tháng<input name="progress" placeholder="6/31" maxlength="5" pattern="[0-9]{1,2}/[0-9]{2}"></label>
       </div>
       <section data-store>
         <h3>Doanh thu siêu thị</h3>
-        <div class="action-buttons">
-          <label>Ảnh doanh thu <input name="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
-          <button class="button secondary" type="button" data-control="ocr">Đọc ảnh doanh thu</button>
-        </div>
-        <p data-control="ocrStatus" class="status" role="status"></p>
         <label class="scope-check hidden"><input name="confirmScope" type="checkbox"> Tôi đã kiểm tra phạm vi và xác nhận số liệu dùng cho siêu thị này.</label>
         <div class="dashboard-fields">${Object.entries(fields).map(([key, label]) =>
           `<label>${label}<input name="${key}" type="number" step="any"></label>`).join('')}</div>
@@ -97,19 +90,69 @@
       <p data-control="status" class="status" role="status"></p>
       <div class="dashboard-preview"><canvas class="hidden" aria-label="Xem trước báo cáo tổng hợp KPI"></canvas></div>
     </form>`;
-  document.querySelector('.intro').after(panel);
+  const scanCard = $('dropzone').closest('section');
+  scanCard.classList.add('desktop-scan');
+  scanCard.querySelector('h2').textContent = 'Lấy dữ liệu';
+  scanCard.querySelector('.subtle').textContent = `Tối đa ${MAX_SCAN_IMAGES} ảnh KPI · 12 MB mỗi ảnh`;
+  const sourceActions = document.createElement('div');
+  sourceActions.className = 'desktop-sources';
+  sourceActions.innerHTML = `
+    <div class="desktop-source">
+      <details><summary id="fileList">Chưa chọn ảnh KPI</summary><ul id="scanFiles"></ul></details>
+    </div>
+    <div class="desktop-source">
+      <label class="button secondary desktop-file-button">Thêm ảnh doanh thu siêu thị
+        <input data-source="image" type="file" accept="image/png,image/jpeg,image/webp">
+      </label>
+      <span data-source="filename">Chưa chọn ảnh doanh thu</span>
+      <button class="button secondary" type="button" data-source="ocr">Quét doanh thu</button>
+    </div>`;
+  $('fileList').remove();
+  $('dropzone').before(sourceActions);
+  sourceActions.querySelector('.desktop-source').prepend($('dropzone'));
+  $('dropzone').replaceChildren('Thêm ảnh KPI', $('imageInput'));
+  $('imageInput').hidden = false;
+  $('dropzone').classList.add('desktop-drop-target');
+  $('scanBtn').textContent = 'Quét KPI';
+  $('shopInput').closest('label').firstChild.textContent = 'Tên siêu thị';
+  $('reportDateInput').closest('label').firstChild.textContent = 'Ngày chốt số';
+  $('status').insertAdjacentHTML('afterend', `
+    <p data-source="ocrStatus" class="status" role="status"></p>
+    <div class="desktop-scan-result">
+      <div id="scanSummary" class="status" aria-live="polite"></div>
+      <button id="reviewScanBtn" type="button" class="button secondary hidden" aria-expanded="false" aria-controls="desktopReview">Kiểm tra &amp; sửa OCR</button>
+    </div>`);
+  const workspace = $('workspace');
+  const review = document.createElement('div');
+  review.id = 'desktopReview';
+  review.className = 'hidden';
+  workspace.before(review);
+  review.append(workspace);
+  scanCard.after(review, panel);
+  $('reviewScanBtn').addEventListener('click', () => {
+    const showing = review.classList.toggle('hidden') === false;
+    $('reviewScanBtn').setAttribute('aria-expanded', String(showing));
+    if (showing) {
+      setTab('edit');
+      review.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    }
+  });
+  renderFileList();
+  updateScanSummary();
   const form = panel.querySelector('form');
   const input = name => form.elements.namedItem(name);
   const control = name => panel.querySelector(`[data-control="${name}"]`);
+  const source = name => scanCard.querySelector(`[data-source="${name}"]`);
   control('toggle').setAttribute('aria-controls', form.id);
   const table = control('employees');
   const canvas = panel.querySelector('canvas');
-  const format = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 2 });
+  const format = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', maximumFractionDigits: 2 });
   let kpi;
 
   function message(name, text, error = false) {
-    control(name).textContent = text;
-    control(name).classList.toggle('error', error);
+    const output = control(name) || source(name);
+    output.textContent = text;
+    output.classList.toggle('error', error);
   }
 
   function addEmployee(employee = {}) {
@@ -296,9 +339,7 @@
     kpi = current;
     loadCategoryOptions(current.categories);
     importMix(current);
-    for (const field of ['shop', 'period', 'date']) {
-      if (!input(field).value) input(field).value = current.metadata[field === 'date' ? 'reportDate' : field] || '';
-    }
+    if (!input('period').value) input('period').value = current.metadata.period || '';
     const existing = new Map(employees().filter(person => person.id).map(person => [person.id, person]));
     for (const person of current.employees) {
       if (!existing.has(person.id)) addEmployee(person);
@@ -319,11 +360,12 @@
   }
 
   async function scanRevenue() {
-    const file = input('image').files[0];
+    const imageInput = source('image');
+    const file = imageInput.files[0];
     if (!file) return message('ocrStatus', 'Hãy chọn ảnh doanh thu.', true);
     if (file.size > 12 * 1024 * 1024) return message('ocrStatus', 'Ảnh doanh thu vượt quá 12 MB.', true);
-    const button = control('ocr');
-    button.disabled = input('image').disabled = true;
+    const button = source('ocr');
+    button.disabled = imageInput.disabled = true;
     message('ocrStatus', 'Đang đọc ảnh doanh thu…');
     try {
       const { values, companyScope } = await (await postReport('/api/scan-revenue', { image: await fileToDataUrl(file) })).json();
@@ -338,7 +380,7 @@
     } catch (error) {
       message('ocrStatus', error.message, true);
     } finally {
-      button.disabled = input('image').disabled = false;
+      button.disabled = imageInput.disabled = false;
     }
   }
 
@@ -380,16 +422,18 @@
       throw new Error('Mỗi ngành hàng chỉ nên có một dòng doanh thu.');
     }
     mix.sort((a, b) => b.revenue - a.revenue);
-    const progress = input('progress').value;
+    const progress = type === 'personal' ? '' : input('progress').value;
     if (progress) {
       const [elapsed, days] = progress.split('/').map(Number);
       if (days < 28 || days > 31 || elapsed > days) throw new Error('Tiến độ tháng cần hợp lệ, ví dụ 6/31.');
     }
-    const shop = input('shop').value.trim();
-    const period = input('period').value.trim();
+    const shop = $('shopInput').value.trim();
+    const period = input('period').value.trim() || $('periodInput').value.trim();
     if (!shop || !period) throw new Error('Nhập tên siêu thị và kỳ báo cáo.');
+    const date = readReportDate();
+    if (!date) throw new Error('Nhập ngày chốt số hợp lệ theo định dạng dd/mm/yyyy.');
     return {
-      shop, period, date: input('date').value.split('-').reverse().join('/'), progress,
+      shop, period, date: displayDate(date), progress,
       values, people, categories, score, record, mix, rankLabel: rank.selectedOptions[0].textContent,
       goals: Object.fromEntries(Object.keys(goalFields).map(key => [key, input(key).value.trim()])),
       assessment: input('assessment').value.trim(), actions: input('actions').value.trim(),
@@ -848,7 +892,11 @@
     const hidden = form.classList.toggle('hidden');
     control('toggle').setAttribute('aria-expanded', String(!hidden));
   });
-  control('ocr').addEventListener('click', scanRevenue);
+  source('ocr').addEventListener('click', scanRevenue);
+  source('image').addEventListener('change', event => {
+    source('filename').textContent = event.target.files[0]?.name || 'Chưa chọn ảnh doanh thu';
+    message('ocrStatus', '');
+  });
   control('import').addEventListener('click', importKpi);
   control('add').addEventListener('click', () => addEmployee());
   control('importMix').addEventListener('click', () => importMix(BIReportSession.dashboardData(), true));
@@ -866,6 +914,7 @@
     panel.querySelectorAll('[data-store]').forEach(element => element.classList.toggle('hidden', !store));
     panel.querySelectorAll('[data-employee]').forEach(element => element.classList.toggle('hidden', store));
     panel.querySelectorAll('[data-personal]').forEach(element => element.classList.toggle('hidden', !personal));
+    panel.querySelector('[data-progress]').classList.toggle('hidden', personal);
     canvas.classList.add('hidden');
     message('status', '');
   });

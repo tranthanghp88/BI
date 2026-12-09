@@ -54,10 +54,11 @@ function readJson(req, maxBytes = 65 * 1024 * 1024) {
     let bytes = 0;
     req.on('data', chunk => {
       bytes += chunk.length;
-      if (bytes > maxBytes) { reject(new Error('Tệp quá lớn. Tối đa 10 ảnh, mỗi ảnh 12 MB.')); req.destroy(); }
+      if (bytes > maxBytes) reject(new Error('Lượt gửi quá lớn. Mỗi ảnh tối đa 12 MB.'));
       else chunks.push(chunk);
     });
     req.on('end', () => {
+      if (bytes > maxBytes) return;
       try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); }
       catch { reject(new Error('Dữ liệu gửi lên không hợp lệ.')); }
     });
@@ -66,7 +67,7 @@ function readJson(req, maxBytes = 65 * 1024 * 1024) {
 }
 
 async function recognizeImages(images) {
-  if (!Array.isArray(images) || !images.length || images.length > 10) throw new Error('Hãy chọn từ 1 đến 10 ảnh.');
+  if (!Array.isArray(images) || !images.length || images.length > 30) throw new Error('Hãy chọn từ 1 đến 30 ảnh.');
   await waitForDependencies();
   const sharp = require('sharp');
   const { PSM } = require('tesseract.js');
@@ -89,7 +90,7 @@ async function recognizeImages(images) {
     if (!scan.categories.length) {
       const plain = result.data.text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
       if (desktopReport && /dt\s+quy\s+doi/.test(plain) && /dt\s+du\s+kien/.test(plain)) {
-        throw new Error(`${image.name || 'Ảnh'} là ảnh doanh thu. Bỏ ảnh này khỏi lô thi đua và nạp tại Báo cáo tổng hợp → Ảnh doanh thu.`);
+        throw new Error(`${image.name || 'Ảnh'} là ảnh doanh thu. Bỏ ảnh này khỏi danh sách KPI và chọn Thêm ảnh doanh thu siêu thị.`);
       }
       throw new Error(`Không tìm thấy bảng thi đua trong ${image.name || 'ảnh'}. Hãy chụp đủ các cột từ Chương trình đến % HT dự kiến và giữ tiêu đề nhóm cần quét.`);
     }
@@ -121,7 +122,7 @@ async function recognizeImages(images) {
     scan.records.forEach(record => delete record.sourceTop);
     scans.push(scan);
   }
-  return mergeScans(scans);
+  return scans;
 }
 
 async function recognizeRevenue(image) {
@@ -185,7 +186,16 @@ const server = http.createServer(async (req, res) => {
       const input = await readJson(req);
       const job = scanQueue.then(() => recognizeImages(input.images));
       scanQueue = job.catch(() => {});
-      return json(res, 200, await job);
+      const scans = await job;
+      return json(res, 200, input.returnScans === true ? scans : mergeScans(scans));
+    }
+    if (req.method === 'POST' && url.pathname === '/api/merge-scans') {
+      const { scans } = await readJson(req, 12 * 1024 * 1024);
+      if (!Array.isArray(scans) || !scans.length || scans.length > 30 || scans.some(scan =>
+        !scan?.metadata || !['categories', 'employees', 'records'].every(key => Array.isArray(scan[key])))) {
+        throw new Error('Dữ liệu quét không hợp lệ.');
+      }
+      return json(res, 200, mergeScans(scans));
     }
     if (req.method === 'POST' && ['/api/export', '/api/export-image'].includes(url.pathname)) {
       const input = await readJson(req, 8 * 1024 * 1024);

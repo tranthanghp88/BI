@@ -35,7 +35,7 @@ function worker() {
 }
 
 async function scan(files) {
-  if (!files.length || files.length > 10) throw new Error('Hãy chọn từ 1 đến 10 ảnh.');
+  if (!files.length || files.length > 30) throw new Error('Hãy chọn từ 1 đến 30 ảnh.');
   const ocr = await worker();
   const scans = [];
   for (const file of files) {

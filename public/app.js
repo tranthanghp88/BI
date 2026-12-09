@@ -1,5 +1,8 @@
 const $ = id => document.getElementById(id);
 const STORAGE_KEY = 'kpi-shop-session-v1';
+const MAX_SCAN_IMAGES = 30;
+const numberFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const percentFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', maximumFractionDigits: 1 });
 const employeeNames = new Map();
 const DEFAULT_COLORS = { greenFill: '#eaf7ef', greenText: '#00a65a', redFill: '#fdebec', redText: '#e00000' };
 let data = null;
@@ -48,11 +51,11 @@ function setStatus(message, isError = false) {
 }
 
 function formatNumber(value) {
-  return Number.isFinite(value) ? new Intl.NumberFormat('vi-VN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value) : '—';
+  return Number.isFinite(value) ? numberFormat.format(value) : '—';
 }
 
 function formatPercent(value) {
-  return Number.isFinite(value) ? `${new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 }).format(value)}%` : '—';
+  return Number.isFinite(value) ? `${percentFormat.format(value)}%` : '—';
 }
 
 function selectedMetrics() {
@@ -138,6 +141,7 @@ function render() {
   const issues = data.records.filter(record => record.issues?.length).length;
   $('statIssues').textContent = issues;
   $('issueBadge').textContent = issues || '';
+  updateScanSummary();
   $('statCollapsed').textContent = data.categories.filter(category => !category.hasDetails).length;
   $('periodInput').value = data.metadata.period || '';
   $('shopInput').value = data.metadata.shop || '';
@@ -174,24 +178,36 @@ async function postReport(url, input) {
   return response;
 }
 
+async function scanLocal(batch) {
+  const scans = [];
+  const chunkSize = 3;
+  for (let start = 0; start < batch.length; start += chunkSize) {
+    const group = batch.slice(start, start + chunkSize);
+    setStatus(`Đang quét ảnh ${start + 1}–${start + group.length} / ${batch.length}…`);
+    const images = await Promise.all(group.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
+    const response = await postReport('/api/scan', { images, returnScans: true });
+    scans.push(...await response.json());
+  }
+  return (await postReport('/api/merge-scans', { scans })).json();
+}
+
 async function scan() {
   if (!files.length || scanning) return;
   const typedShop = $('shopInput').value.trim();
-  const reportDate = readReportDate();
-  if (!reportDate) return setStatus('Nhập ngày hợp lệ theo định dạng dd/mm/yyyy.', true);
+  const reportDate = readReportDate() || data?.metadata.reportDate || todayLocalIso();
   const batch = [...files];
   let completed = false;
   scanning = true;
   $('scanBtn').disabled = true;
   $('imageInput').disabled = true;
+  renderFileList();
   setStatus(`Đang quét ${batch.length} ảnh. Ảnh dài có thể mất khoảng một phút...`);
   try {
     let result;
     if (globalThis.BIWeb) {
       result = await BIWeb.scan(batch);
     } else {
-      const images = await Promise.all(batch.map(async file => ({ name: file.name, data: await fileToDataUrl(file) })));
-      result = await (await postReport('/api/scan', { images })).json();
+      result = await scanLocal(batch);
     }
     cloudReportOpen = false;
     data = result;
@@ -203,17 +219,19 @@ async function scan() {
     }
     data.metadata.shop = typedShop || data.metadata.shop;
     data.metadata.reportDate = reportDate;
+    data.metadata.scanImageCount = batch.length;
     selectedCategories = new Set(data.categories.map(item => item.id));
     selectedEmployees = new Set(data.employees.map(item => item.id));
     render();
     completed = true;
-    setStatus(`Đã đọc ${data.categories.length} ngành hàng và ${data.records.length} dòng nhân viên. Kiểm tra các ô được đánh dấu trước khi xuất.`);
-    $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setStatus($('scanSummary') ? 'Đã quét xong ảnh KPI.' : `Đã đọc ${data.categories.length} ngành hàng và ${data.records.length} dòng nhân viên. Kiểm tra các ô được đánh dấu trước khi xuất.`);
+    if (!$('scanSummary')) $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
   } catch (error) { setStatus(error.message, true); }
   finally {
     scanning = false;
     $('imageInput').disabled = false;
     $('scanBtn').disabled = files.length === 0;
+    renderFileList();
   }
   if (completed) document.dispatchEvent(new Event('bi:scan-complete'));
 }
@@ -302,6 +320,45 @@ async function exportReport(asImage = false) {
   finally { $('imageBtn').disabled = $('exportBtn').disabled = false; }
 }
 
+function updateScanSummary() {
+  const summary = $('scanSummary');
+  if (!summary || !data) return;
+  const issues = data.records.filter(record => record.issues?.length).length;
+  const count = data.metadata.scanImageCount;
+  summary.textContent = [count && `${count} ảnh`, `${data.categories.length} ngành hàng`,
+    `${data.employees.length} nhân viên`, `${issues} dòng cần kiểm tra`].filter(Boolean).join(' · ');
+  $('reviewScanBtn').classList.remove('hidden');
+}
+
+function renderFileList() {
+  const list = $('scanFiles');
+  $('fileList').textContent = files.length ? (list ? `Xem ${files.length} ảnh KPI đã chọn`
+    : `${files.length} ảnh: ${files.map(file => file.name).join(', ')}`) : 'Chưa chọn ảnh KPI';
+  if (!list) return;
+  list.replaceChildren();
+  files.forEach((file, index) => {
+    const row = document.createElement('li');
+    const label = document.createElement('span');
+    label.textContent = file.name;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'link-button';
+    remove.textContent = 'Bỏ ảnh';
+    remove.setAttribute('aria-label', `Bỏ ảnh ${file.name}`);
+    remove.disabled = scanning;
+    remove.addEventListener('click', () => {
+      if (scanning) return;
+      files.splice(index, 1);
+      $('scanBtn').disabled = !files.length;
+      renderFileList();
+      setStatus('');
+    });
+    row.append(label, remove);
+    list.append(row);
+  });
+  if (!files.length) list.parentElement.open = false;
+}
+
 function addImages(incoming) {
   if (scanning) return;
   const key = file => JSON.stringify([file.name, file.size, file.lastModified]);
@@ -311,9 +368,9 @@ function addImages(incoming) {
     if (file.size > 12 * 1024 * 1024) return setStatus(`Ảnh ${file.name} vượt quá 12 MB.`, true);
     next.set(key(file), file);
   }
-  if (next.size > 10) return setStatus('Bạn có thể quét tối đa 10 ảnh mỗi lần.', true);
+  if (next.size > MAX_SCAN_IMAGES) return setStatus(`Bạn có thể quét tối đa ${MAX_SCAN_IMAGES} ảnh KPI mỗi lần.`, true);
   files = [...next.values()];
-  $('fileList').textContent = files.length ? `${files.length} ảnh: ${files.map(file => file.name).join(', ')}` : 'Chưa chọn ảnh';
+  renderFileList();
   $('scanBtn').disabled = !files.length;
   if (incoming.length) setStatus('');
 }
@@ -400,6 +457,7 @@ document.addEventListener('change', event => {
     renderPreview(); renderEditor();
     const issues = data.records.filter(item => item.issues?.length).length;
     $('statIssues').textContent = issues; $('issueBadge').textContent = issues || '';
+    updateScanSummary();
     save();
   }
 });
@@ -492,6 +550,10 @@ globalThis.BIReportSession = {
     }
     render();
     setTab('preview');
+    if ($('desktopReview')) {
+      $('desktopReview').classList.remove('hidden');
+      $('reviewScanBtn').setAttribute('aria-expanded', 'true');
+    }
     $('workspace').scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
   closeCloudReport() {
