@@ -3,6 +3,20 @@ const STORAGE_KEY = 'kpi-shop-session-v1';
 const MAX_SCAN_IMAGES = 30;
 const numberFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const percentFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', maximumFractionDigits: 1 });
+const inputNumberFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', maximumFractionDigits: 12 });
+
+function parseReportNumber(value) {
+  const text = value.trim();
+  if (!text) return null;
+  if (/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?$/.test(text)) {
+    return Number(text.replaceAll('.', '').replace(',', '.'));
+  }
+  return /^-?\d+\.\d+$/.test(text) ? Number(text) : NaN;
+}
+
+function formatInputNumber(value) {
+  return Number.isFinite(value) ? inputNumberFormat.format(value) : '';
+}
 const employeeNames = new Map();
 const DEFAULT_COLORS = { greenFill: '#eaf7ef', greenText: '#00a65a', redFill: '#fdebec', redText: '#e00000' };
 let data = null;
@@ -127,7 +141,7 @@ function renderEditor() {
   const records = data.records.filter(record => catIds.has(record.categoryId) && empIds.has(record.employeeId));
   $('editBody').innerHTML = records.map(record => {
     const key = `${record.categoryId}|${record.employeeId}`;
-    const numberInput = (field, label) => `<input type="number" step="any" aria-label="${label}" data-record="${escapeHtml(key)}" data-field="${field}" value="${Number.isFinite(record[field]) ? record[field] : ''}">`;
+    const numberInput = (field, label) => `<input inputmode="decimal" aria-label="${label}" data-record="${escapeHtml(key)}" data-field="${field}" value="${formatInputNumber(record[field])}">`;
     return `<tr class="${record.issues?.length ? 'flagged' : ''}"><td>${escapeHtml(categoryById.get(record.categoryId)?.label)}</td><td>${escapeHtml(employeeById.get(record.employeeId)?.name)}<br><small>${escapeHtml(record.employeeId)}</small></td><td>${numberInput('target', 'Target')}</td><td>${numberInput('actual', 'Lũy kế')}</td><td>${numberInput('projected', 'Hoàn thành dự kiến (%)')}</td><td class="issue-text">${escapeHtml(record.issues?.join(', ') || '—')}</td></tr>`;
   }).join('') || '<tr><td colspan="6">Chưa có dòng nhân viên trong phần đã chọn.</td></tr>';
   $('addCategory').innerHTML = data.categories.map(category => `<option value="${escapeHtml(category.id)}">${escapeHtml(category.label)}</option>`).join('');
@@ -449,7 +463,12 @@ document.addEventListener('change', event => {
   const cell = event.target.closest('[data-record]');
   if (cell && data) {
     const record = data.records.find(item => `${item.categoryId}|${item.employeeId}` === cell.dataset.record);
-    record[cell.dataset.field] = cell.value === '' ? null : Number(cell.value);
+    const value = parseReportNumber(cell.value);
+    if (value !== null && !Number.isFinite(value)) {
+      cell.value = formatInputNumber(record[cell.dataset.field]);
+      return setStatus('Nhập số theo dạng 1.000 hoặc 32,82.', true);
+    }
+    record[cell.dataset.field] = value;
     record.issues = [];
     if (record.actual === null) record.issues.push('Thiếu lũy kế');
     if (record.actual !== 0 && record.target === null) record.issues.push('Thiếu target');
@@ -467,12 +486,13 @@ $('addRowBtn').addEventListener('click', () => {
   const employeeId = $('addEmployeeId').value.trim();
   const name = $('addEmployeeName').value.trim();
   if (!categoryId || !/^\d{4,7}$/.test(employeeId) || (!name && !data.employees.some(item => item.id === employeeId))) return setStatus('Nhập mã NV gồm 4 đến 7 chữ số và tên nhân viên.', true);
+  const values = { target: parseReportNumber($('addTarget').value), actual: parseReportNumber($('addActual').value), projected: parseReportNumber($('addProjected').value) };
+  if (Object.values(values).some(value => value !== null && !Number.isFinite(value))) return setStatus('Nhập số theo dạng 1.000 hoặc 32,82.', true);
   let employee = data.employees.find(item => item.id === employeeId);
   if (!employee) { employee = { id: employeeId, name }; data.employees.push(employee); }
-  const values = { target: $('addTarget').value, actual: $('addActual').value, projected: $('addProjected').value };
   const record = data.records.find(item => item.categoryId === categoryId && item.employeeId === employeeId);
   const result = record || { categoryId, employeeId, issues: [] };
-  for (const [key, value] of Object.entries(values)) result[key] = value === '' ? null : Number(value);
+  Object.assign(result, values);
   if (!record) data.records.push(result);
   data.categories.find(item => item.id === categoryId).hasDetails = true;
   selectedEmployees.add(employeeId);

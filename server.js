@@ -197,6 +197,14 @@ const server = http.createServer(async (req, res) => {
       }
       return json(res, 200, mergeScans(scans));
     }
+    if (desktopReport && req.method === 'POST' && url.pathname === '/api/export-dashboard') {
+      const input = await readJson(req, 12 * 1024 * 1024);
+      await waitForDependencies();
+      const { createDashboardWorkbook } = require('./src/export');
+      const bytes = Buffer.from(await createDashboardWorkbook(input));
+      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Length': bytes.length });
+      return res.end(bytes);
+    }
     if (req.method === 'POST' && ['/api/export', '/api/export-image'].includes(url.pathname)) {
       const input = await readJson(req, 8 * 1024 * 1024);
       await waitForDependencies();

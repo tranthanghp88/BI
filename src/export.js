@@ -152,4 +152,44 @@ async function createWorkbook({ data, colors = {}, categoryIds, employeeIds, met
   return workbook.xlsx.writeBuffer();
 }
 
-module.exports = { createWorkbook, METRICS };
+async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
+  if (!Array.isArray(sheets) || sheets.length === 0 || sheets.length > 200) {
+    throw new Error('Số bảng trong báo cáo không hợp lệ.');
+  }
+  const workbook = new ExcelJS.Workbook();
+  for (const { name, blocks } of sheets) {
+    const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }] });
+    sheet.mergeCells('A1:F1');
+    sheet.getCell('A1').value = `${title} · ${shop}`;
+    styleCell(sheet.getCell('A1'), { fill: '083A8D', color: 'FFFFFF', size: 15, bold: true, align: 'left' });
+    sheet.getRow(1).height = 29;
+    sheet.getCell('A2').value = period;
+    sheet.getCell('D2').value = reportDateValue(date);
+    sheet.getCell('D2').numFmt = '"Ngày chốt: "dd/mm/yyyy';
+    sheet.addRow([]);
+    for (const { title: section, headers, rows, percentages = [] } of blocks) {
+      if (!Array.isArray(headers) || !Array.isArray(rows) || headers.length < 1 || headers.length > 12) {
+        throw new Error('Cột hoặc dòng báo cáo không hợp lệ.');
+      }
+      const heading = sheet.addRow([section]);
+      if (headers.length > 1) sheet.mergeCells(heading.number, 1, heading.number, headers.length);
+      styleCell(heading.getCell(1), { fill: '083A8D', color: 'FFFFFF', bold: true, align: 'left' });
+      const header = sheet.addRow(headers);
+      header.eachCell(cell => styleCell(cell, { fill: 'FFDF69', bold: true, align: 'left' }));
+      for (const [index, values] of rows.entries()) {
+        const row = sheet.addRow(values.map(value => typeof value === 'string' ? value : numberOrBlank(value)));
+        row.eachCell((cell, column) => {
+          const numeric = typeof cell.value === 'number';
+          if (numeric) cell.numFmt = percentages.includes(column - 1) ? '0.00%'
+            : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
+          styleCell(cell, { fill: index % 2 ? 'EDF5FF' : 'FFFFFF', align: numeric ? 'right' : 'left' });
+        });
+      }
+      sheet.addRow([]);
+    }
+    for (const column of sheet.columns) column.width = [24, 34, 32, 24, 18, 19][column.number - 1] || 18;
+  }
+  return workbook.xlsx.writeBuffer();
+}
+
+module.exports = { createWorkbook, createDashboardWorkbook, METRICS };
