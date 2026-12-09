@@ -17,6 +17,8 @@
 .dashboard [data-rate] { white-space: nowrap; }
 .dashboard td[data-personal] textarea { min-width: 175px; }
 .dashboard canvas { width: 100%; height: auto; border-radius: 8px; border: 1px solid #e1e6ec; }
+.dashboard-preview { min-width: 0; overflow-x: auto; }
+.dashboard canvas.personal-canvas { display: block; width: auto; max-width: none; }
 .dashboard-hint { color: #44536a; font-size: 13px; margin: 0 0 10px; }
 .dashboard-add { margin-top: 10px; }
 .dashboard .scope-check { display: flex; align-items: baseline; gap: 6px; color: #8b4d00; }

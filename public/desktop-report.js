@@ -95,7 +95,7 @@
         <button class="button primary" type="submit" value="download">Tải ảnh báo cáo</button>
       </div>
       <p data-control="status" class="status" role="status"></p>
-      <canvas class="hidden" aria-label="Xem trước báo cáo tổng hợp KPI"></canvas>
+      <div class="dashboard-preview"><canvas class="hidden" aria-label="Xem trước báo cáo tổng hợp KPI"></canvas></div>
     </form>`;
   document.querySelector('.intro').after(panel);
   const form = panel.querySelector('form');
@@ -397,8 +397,12 @@
   }
 
   function render(report, type) {
-    const width = type === 'store' ? 1536 : 1280;
-    const margin = 36;
+    const personal = type === 'personal';
+    const cardWidth = 420;
+    const cardGap = 16;
+    const cardsPerRow = Math.max(1, Math.min(report.people.length, 3));
+    const margin = personal ? 22 : 36;
+    const width = personal ? 2 * margin + cardsPerRow * cardWidth + (cardsPerRow - 1) * cardGap : type === 'store' ? 1536 : 1280;
     const content = width - 2 * margin;
     const navy = '#083a8d';
     const muted = '#475a72';
@@ -444,8 +448,11 @@
       });
     }
     const number = (value, unit = '') => Number.isFinite(value) ? format.format(value) + unit : '—';
-    const heading = wrap(report.shop, content - 350, 36, true);
-    const banner = 93 + 42 * heading.length;
+    const periodWidth = personal ? 140 : 324;
+    const headingSize = personal ? 26 : 36;
+    const headingStep = personal ? 32 : 42;
+    const heading = wrap(report.shop, content - periodWidth - 12, headingSize, true);
+    const banner = 93 + headingStep * heading.length;
     commands.push(() => {
       const gradient = ctx.createLinearGradient(0, 0, width, banner);
       gradient.addColorStop(0, '#062961');
@@ -454,14 +461,14 @@
       ctx.fillRect(0, 0, width, banner);
     });
     const title = { store: 'BÁO CÁO KẾT QUẢ SIÊU THỊ', employee: 'BÁO CÁO KPI NHÂN VIÊN', personal: 'ĐÁNH GIÁ KPI CÁ NHÂN' }[type];
-    text(title, margin, 15, 25, 'white', true);
-    heading.forEach((line, index) => text(line, margin, 44 + 42 * index, 36, yellow, true));
-    const periodLines = wrap(report.period, 300, 19, true);
-    rect(width - margin - 324, 18, 324, Math.max(39, 14 + periodLines.length * 22), yellow);
-    periodLines.forEach((line, index) => text(line, width - margin - 307, 24 + index * 22, 19, '#102440', true));
+    text(title, margin, 15, personal ? 20 : 25, 'white', true);
+    heading.forEach((line, index) => text(line, margin, 44 + headingStep * index, headingSize, yellow, true));
+    const periodLines = wrap(report.period, periodWidth - 24, personal ? 15 : 19, true);
+    rect(width - margin - periodWidth, 18, periodWidth, Math.max(34, 12 + periodLines.length * 22), yellow);
+    periodLines.forEach((line, index) => text(line, width - margin - periodWidth + 12, 24 + index * 22, personal ? 15 : 19, '#102440', true));
     const elapsed = report.progress ? report.progress.split('/').map(Number) : [];
     const timing = elapsed.length ? `  •  Tiến độ ${report.progress} ngày (${Math.round(elapsed[0] / elapsed[1] * 100)}%)` : '';
-    text(`Lũy kế đến ${report.date}${timing}`, margin, banner - 40, 18, 'white');
+    text(`Lũy kế đến ${report.date}${timing}`, margin, banner - 40, personal ? 15 : 18, 'white');
     rect(0, banner - 6, width, 6, yellow);
     let y = banner + 24;
     const section = label => {
@@ -474,7 +481,7 @@
       ['#dce6ef', '#445874'],
       ['#ffd4a6', '#813d13'],
     ];
-    function drawTable(labels, widths, rows, withMedals = false, percentageColumns = null) {
+    function drawTable(labels, widths, rows, withMedals = false) {
       const wrappedRows = [labels, ...rows].map((row, index) =>
         row.map((value, col) => wrap(value, widths[col] - 20, index ? 17 : 16, !index)));
       wrappedRows.forEach((row, index) => {
@@ -484,8 +491,7 @@
         row.forEach((lines, col) => {
           const value = index && rows[index - 1][col];
           const ratio = /%$/.test(value) ? Number(value.replaceAll('.', '').replace(',', '.').slice(0, -1)) : NaN;
-          const color = Number.isFinite(ratio) && (!percentageColumns || percentageColumns.includes(col))
-            ? (ratio >= 100 ? '#18704b' : '#ad2235') : navy;
+          const color = Number.isFinite(ratio) ? (ratio >= 100 ? '#18704b' : '#ad2235') : navy;
           const badge = withMedals && index && col === 0 ? medals[Number(value) - 1] : null;
           if (badge) {
             const medalY = y + 15;
@@ -520,48 +526,15 @@
     const personName = person => person.id ? `${person.id} - ${person.name}` : person.name;
     if (type === 'store') {
       y = drawStore(y);
-    } else if (type === 'personal') {
+    } else if (personal) {
       if (!report.people.length) throw new Error('Nhập hoặc lấy dữ liệu nhân viên từ bảng đã quét.');
-      for (const person of report.people) {
-        const name = wrap(personName(person), content - 28, 21, true);
-        const nameHeight = name.length * 26 + 18;
-        rect(margin, y, content, nameHeight, navy);
-        name.forEach((line, index) => text(line, margin + 14, y + 8 + index * 26, 21, '#ffdf69', true));
-        y += nameHeight + 6;
-        const deferredRate = person.revenue > 0 && Number.isFinite(person.deferred)
-          ? person.deferred / person.revenue * 100 : null;
-        drawTable(
-          ['Target QĐ (triệu)', 'Lũy kế QĐ (triệu)', '% HT doanh thu', 'DT trả chậm (triệu)', 'Tỷ lệ trả chậm'],
-          Array(5).fill(content / 5),
-          [[number(person.revenueTarget), number(person.revenue), number(revenueRate(person), '%'),
-            number(person.deferred), number(deferredRate, '%')]],
-          false, [2],
-        );
-        for (const [group, label] of Object.entries(groups)) {
-          const categories = report.categories.filter(category => category.group === group);
-          if (!categories.length) continue;
-          section(label.toLocaleUpperCase('vi'));
-          drawTable(
-            ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
-            [content - 540, 180, 180, 180],
-            categories.map(category => {
-              const source = report.record(person, category.id);
-              const target = Number.isFinite(category.commonTarget) ? category.commonTarget : source?.target;
-              let projected = source?.projected;
-              if (Number.isFinite(category.commonTarget) && target !== source?.target) {
-                projected = target > 0 && source?.target > 0 && Number.isFinite(projected)
-                  ? projected * source.target / target : NaN;
-              }
-              return [category.label, number(target), number(source?.actual), number(projected, '%')];
-            }),
-          );
-        }
-        section('NHẬN XÉT CỦA QUẢN LÝ');
-        const lines = wrap(person.comment || '—', content - 28, 18);
-        const noteHeight = lines.length * 24 + 20;
-        rect(margin, y, content, noteHeight, '#fff4c5');
-        lines.forEach((line, index) => text(line, margin + 14, y + 9 + index * 24, 18));
-        y += noteHeight + 34;
+      for (let start = 0; start < report.people.length; start += cardsPerRow) {
+        const people = report.people.slice(start, start + cardsPerRow);
+        const names = people.map(person => wrap(personName(person), cardWidth - 20, 16, true));
+        const nameHeight = 12 + Math.max(...names.map(lines => lines.length)) * 21;
+        y = Math.max(...people.map((person, index) => drawPersonal(
+          person, names[index], nameHeight, margin + index * (cardWidth + cardGap), y,
+        ))) + cardGap;
       }
     } else {
       if (!report.people.length) throw new Error('Nhập hoặc lấy dữ liệu nhân viên từ bảng đã quét.');
@@ -621,10 +594,80 @@
     if (y > 16000) throw new Error('Ảnh quá dài. Hãy giảm số nhân viên hoặc ngành hàng đã chọn.');
     canvas.width = width;
     canvas.height = y + 8;
+    canvas.classList.toggle('personal-canvas', personal);
     ctx.fillStyle = '#f4f8fd';
     ctx.fillRect(0, 0, width, canvas.height);
     commands.forEach(draw => draw());
     canvas.classList.remove('hidden');
+
+    function drawPersonal(person, name, nameHeight, left, top) {
+      rect(left, top, cardWidth, nameHeight, navy);
+      name.forEach((line, index) => text(line, left + 10, top + 5 + index * 21, 16, '#ffdf69', true));
+      top += nameHeight;
+
+      function compactTable(labels, widths, rows) {
+        for (const [index, row] of [labels, ...rows].entries()) {
+          const header = index === 0;
+          const lines = row.map((value, col) => wrap(typeof value === 'number' ? number(value, '%') : value,
+            widths[col] - 12, 13, header));
+          const height = Math.max(24, ...lines.map((cell, col) =>
+            cell.length * 17 + (typeof row[col] === 'number' && Number.isFinite(row[col]) ? 13 : 6)));
+          rect(left, top, cardWidth, height, header ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc');
+          let x = left;
+          row.forEach((value, col) => {
+            const bar = typeof value === 'number' && Number.isFinite(value);
+            const color = !bar ? navy : value > 100 ? '#18704b' : value < 100 ? '#ad2235' : '#146cc2';
+            lines[col].forEach((line, i) => text(line, x + 6, top + 3 + i * 17, 13, color, header || bar));
+            if (bar) {
+              const track = widths[col] - 12;
+              rect(x + 6, top + height - 8, track, 5, '#d4e2f1');
+              rect(x + 6, top + height - 8, track * Math.max(0, Math.min(value, 100)) / 100, 5, color);
+            }
+            x += widths[col];
+          });
+          top += height;
+        }
+      }
+      const deferredRate = person.revenue > 0 && Number.isFinite(person.deferred)
+        ? person.deferred / person.revenue * 100 : null;
+      compactTable(
+        ['Target QĐ', 'Lũy kế QĐ', '% HT DT', 'DT trả chậm', '% trả chậm'],
+        [80, 83, 76, 93, 88],
+        [[number(person.revenueTarget), number(person.revenue), number(revenueRate(person), '%'),
+          number(person.deferred), number(deferredRate, '%')]],
+      );
+      const subheading = label => {
+        top += 6;
+        rect(left, top, cardWidth, 24, navy);
+        text(label, left + 8, top + 3, 13, 'white', true);
+        top += 24;
+      };
+      for (const [group, label] of Object.entries(groups)) {
+        const categories = report.categories.filter(category => category.group === group);
+        if (!categories.length) continue;
+        subheading(label.toLocaleUpperCase('vi'));
+        compactTable(
+          ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
+          [172, 66, 66, 116],
+          categories.map(category => {
+            const source = report.record(person, category.id);
+            const target = Number.isFinite(category.commonTarget) ? category.commonTarget : source?.target;
+            let projected = source?.projected;
+            if (Number.isFinite(category.commonTarget) && target !== source?.target) {
+              projected = target > 0 && source?.target > 0 && Number.isFinite(projected)
+                ? projected * source.target / target : NaN;
+            }
+            return [category.label, number(target), number(source?.actual), projected ?? NaN];
+          }),
+        );
+      }
+      subheading('NHẬN XÉT CỦA QUẢN LÝ');
+      const notes = wrap(person.comment || '—', cardWidth - 16, 13);
+      const noteHeight = notes.length * 17 + 11;
+      rect(left, top, cardWidth, noteHeight, '#fff4c5');
+      notes.forEach((line, index) => text(line, left + 8, top + 5 + index * 17, 13));
+      return top + noteHeight;
+    }
 
     function drawStore(top) {
       const gutter = 14;
