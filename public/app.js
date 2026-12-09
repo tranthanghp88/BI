@@ -87,12 +87,71 @@ function displayDate(iso) {
   return iso.split('-').reverse().join('/');
 }
 
+function parseReportDate(value) {
+  const text = value.trim();
+  function valid(day, month, year) {
+    const iso = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
+    const date = new Date(iso);
+    return year !== '0000' && Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+  }
+  const separated = text.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (separated) return valid(...separated.slice(1));
+  if (!/^\d{6,8}$/.test(text)) return null;
+  const rest = text.slice(0, -4);
+  const year = text.slice(-4);
+  const matches = new Set();
+  for (const split of [1, 2]) {
+    if (rest.length - split < 1 || rest.length - split > 2) continue;
+    const iso = valid(rest.slice(0, split), rest.slice(split), year);
+    if (iso) matches.add(iso);
+  }
+  return matches.size === 1 ? [...matches][0] : null;
+}
+
+function attachCalendar(field, label) {
+  const wrapper = document.createElement('span');
+  wrapper.className = 'date-field';
+  field.replaceWith(wrapper);
+  wrapper.append(field);
+  const calendar = document.createElement('span');
+  calendar.className = 'date-trigger';
+  const picker = document.createElement('input');
+  picker.type = 'date';
+  picker.setAttribute('aria-label', `Mở lịch chọn ${label}`);
+  picker.title = `Chọn ${label}`;
+  calendar.append(picker);
+  wrapper.append(calendar);
+
+  function normalize() {
+    const value = parseReportDate(field.value);
+    if (value) field.value = displayDate(value);
+    picker.value = value || '';
+  }
+  field.addEventListener('input', () => {
+    if (/^\d{8}$/.test(field.value)) normalize();
+  });
+  field.addEventListener('blur', normalize);
+  field.addEventListener('keydown', event => {
+    if (event.key === 'Enter') normalize();
+  });
+  picker.addEventListener('pointerdown', () => { picker.value = parseReportDate(field.value) || ''; });
+  picker.addEventListener('click', event => {
+    if (!picker.showPicker) return;
+    try {
+      picker.showPicker();
+      event.preventDefault();
+    } catch { /* Fall back to the native input's calendar button. */ }
+  });
+  picker.addEventListener('change', () => {
+    field.value = picker.value ? displayDate(picker.value) : '';
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+    field.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  normalize();
+}
+
 function readReportDate() {
-  const match = $('reportDateInput').value.trim().match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
-  if (!match) return null;
-  const iso = `${match[3]}-${match[2]}-${match[1]}`;
-  const date = new Date(iso);
-  return Number.isFinite(date.valueOf()) && date.toISOString().slice(0, 10) === iso ? iso : null;
+  return parseReportDate($('reportDateInput').value);
 }
 
 function validColor(value, fallback) {
@@ -465,6 +524,7 @@ $('categorySearch').addEventListener('input', () => renderList('category'));
 $('employeeSearch').addEventListener('input', () => renderList('employee'));
 $('includeShop').addEventListener('change', () => { renderPreview(); save(); });
 document.querySelectorAll('.metric').forEach(input => input.addEventListener('change', () => { renderPreview(); save(); }));
+attachCalendar($('reportDateInput'), 'ngày chốt số');
 for (const id of ['shopInput', 'reportDateInput']) {
   const syncField = () => {
     if (!data) return;

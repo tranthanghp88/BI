@@ -13,7 +13,6 @@
     ebill: 'Tỷ lệ E-bill (%)',
   };
   const goalFields = {
-    weekRange: ['Giai đoạn tuần', '07/12 – 13/12'],
     weekGoal: ['Mục tiêu doanh thu tuần', '≥ 100%'],
     weekDaily: ['Doanh thu bình quân/ngày', 'Tăng 130%'],
     monthRemaining: ['Cần đạt thêm', '2.490 tr'],
@@ -76,7 +75,10 @@
       </section>
       <section data-store>
         <h3>Mục tiêu tuần và tháng</h3>
-        <div class="dashboard-fields">${Object.entries(goalFields).map(([key, [label, example]]) =>
+        <div class="dashboard-fields">
+        <label>Tuần cam kết từ ngày<input name="weekStart" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label>
+        <label>Tuần cam kết đến ngày<input name="weekEnd" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label>
+        ${Object.entries(goalFields).map(([key, [label, example]]) =>
           `<label>${label}<input name="${key}" placeholder="${example}" maxlength="42"></label>`).join('')}</div>
       </section>
       <div class="dashboard-fields" data-store>
@@ -143,6 +145,8 @@
   updateScanSummary();
   const form = panel.querySelector('form');
   const input = name => form.elements.namedItem(name);
+  attachCalendar(input('weekStart'), 'ngày bắt đầu tuần cam kết');
+  attachCalendar(input('weekEnd'), 'ngày kết thúc tuần cam kết');
   const control = name => panel.querySelector(`[data-control="${name}"]`);
   const source = name => scanCard.querySelector(`[data-source="${name}"]`);
   control('toggle').setAttribute('aria-controls', form.id);
@@ -441,10 +445,22 @@
     if (!shop || !period) throw new Error('Nhập tên siêu thị và kỳ báo cáo.');
     const date = readReportDate();
     if (!date) throw new Error('Nhập ngày chốt số hợp lệ theo định dạng dd/mm/yyyy.');
+    let weekRange = '';
+    if (type === 'store') {
+      const start = input('weekStart').value.trim();
+      const end = input('weekEnd').value.trim();
+      if (start || end) {
+        const first = parseReportDate(start);
+        const last = parseReportDate(end);
+        if (!first || !last) throw new Error('Nhập đủ hai ngày hợp lệ cho tuần cam kết theo định dạng dd/mm/yyyy.');
+        if (first > last) throw new Error('Ngày kết thúc tuần cam kết phải từ ngày bắt đầu trở đi.');
+        weekRange = `${displayDate(first)} – ${displayDate(last)}`;
+      }
+    }
     return {
       shop, period, date: displayDate(date), progress,
       values, people, categories, score, record, mix, rankLabel: rank.selectedOptions[0].textContent,
-      goals: Object.fromEntries(Object.keys(goalFields).map(key => [key, input(key).value.trim()])),
+      goals: { weekRange, ...Object.fromEntries(Object.keys(goalFields).map(key => [key, input(key).value.trim()])) },
       assessment: input('assessment').value.trim(), actions: input('actions').value.trim(),
     };
   }
@@ -495,7 +511,8 @@
         summary('Doanh thu theo ngành hàng', ['Ngành hàng', 'Doanh thu (triệu)', '% HT target', 'Tỷ trọng biểu đồ'],
           report.mix.map(item => [item.name, item.revenue, asFraction(item.rate),
             item.include && mixTotal > 0 ? item.revenue / mixTotal : null]), [2, 3]),
-        summary('Mục tiêu', ['Chỉ tiêu', 'Nội dung'], Object.entries(goalFields).map(([key, [label]]) => [label, report.goals[key]])),
+        summary('Mục tiêu', ['Chỉ tiêu', 'Nội dung'], [['Tuần cam kết', report.goals.weekRange],
+          ...Object.entries(goalFields).map(([key, [label]]) => [label, report.goals[key]])]),
         summary('Nhận xét và hành động', ['Đánh giá', 'Hành động'], [[report.assessment, report.actions]]),
       ];
       return [{ name: reportTitles.store, blocks: totalBlocks }];
