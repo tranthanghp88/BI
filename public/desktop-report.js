@@ -374,7 +374,9 @@
     button.disabled = imageInput.disabled = true;
     message('ocrStatus', 'Đang đọc ảnh doanh thu…');
     try {
-      const { values, companyScope } = await (await postReport('/api/scan-revenue', { image: await fileToDataUrl(file) })).json();
+      const { values, companyScope } = globalThis.BIWeb
+        ? await BIWeb.scanRevenue(file)
+        : await (await postReport('/api/scan-revenue', { image: await fileToDataUrl(file) })).json();
       for (const key of Object.keys(fields)) input(key).value = formatInputNumber(values[key]);
       input('progress').value = values.progress ?? '';
       const confirm = input('confirmScope');
@@ -1006,9 +1008,13 @@
       if (action !== 'excel') render(report, type);
       if (action === 'download' || action === 'excel') {
         const excel = action === 'excel';
-        const blob = excel ? await (await postReport('/api/export-dashboard', {
+        const payload = excel ? {
           title: reportTitles[type], shop: report.shop, period: report.period, date: readReportDate(), sheets: excelSheets(report, type),
-        })).blob() : await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        } : null;
+        const blob = excel ? (globalThis.BIWeb
+          ? await BIWeb.exportDashboard(payload)
+          : await (await postReport('/api/export-dashboard', payload)).blob())
+          : await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);

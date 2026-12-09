@@ -1,9 +1,17 @@
 const { createWorker, PSM } = require('tesseract.js');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./parser');
-const { createWorkbook } = require('./export');
+const { createWorkbook, createDashboardWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
+const { parseRevenueCards } = require('./revenue-ocr');
 
 let workerPromise;
+let scanQueue = Promise.resolve();
+
+function enqueueScan(task) {
+  const job = scanQueue.then(task);
+  scanQueue = job.catch(() => {});
+  return job;
+}
 
 function nameCrop(bitmap, box, nativeSize) {
   const canvas = document.createElement('canvas');
@@ -43,10 +51,16 @@ async function scan(files) {
     const bitmap = await createImageBitmap(file);
     try {
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-      const result = await ocr.recognize(file, {}, { tsv: true });
+      const result = await ocr.recognize(file, {}, { tsv: true, text: true });
       const data = parseScreenshot(result.data.tsv, bitmap.width);
       await refineMobileNames(data, ocr, (box, nativeSize) => nameCrop(bitmap, box, nativeSize));
-      if (!data.categories.length) throw new Error(`Không tìm thấy bảng thi đua trong ${file.name}.`);
+      if (!data.categories.length) {
+        const plain = result.data.text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+        if (/dt\s+quy\s+doi/.test(plain) && /dt\s+du\s+kien/.test(plain)) {
+          throw new Error(`${file.name} là ảnh doanh thu. Bỏ ảnh này khỏi danh sách KPI và chọn Thêm ảnh doanh thu siêu thị.`);
+        }
+        throw new Error(`Không tìm thấy bảng thi đua trong ${file.name}.`);
+      }
       for (const record of data.records) {
         if (record.issues.includes('Kiểm tra số OCR')) {
           const corrected = { ...record };
@@ -76,10 +90,38 @@ async function scan(files) {
   return mergeScans(scans);
 }
 
+async function scanRevenue(file) {
+  if (file.size > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
+  const bitmap = await createImageBitmap(file);
+  try {
+    const ocr = await worker();
+    await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    const middle = Math.floor(bitmap.width / 2);
+    const columns = [];
+    const canvas = document.createElement('canvas');
+    canvas.height = bitmap.height;
+    for (const [left, width] of [[0, middle], [middle, bitmap.width - middle]]) {
+      canvas.width = width;
+      canvas.getContext('2d').drawImage(bitmap, left, 0, width, bitmap.height, 0, 0, width, bitmap.height);
+      columns.push((await ocr.recognize(canvas)).data.text);
+    }
+    const report = parseRevenueCards(...columns);
+    if (!Object.keys(report.values).some(key => key !== 'progress')) {
+      throw new Error('Không đọc được số liệu doanh thu. Hãy dùng ảnh chụp các ô doanh thu hoặc nhập tay.');
+    }
+    return report;
+  } finally {
+    bitmap.close();
+  }
+}
+
+const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 globalThis.BIWeb = {
-  scan,
+  scan(files) { return enqueueScan(() => scan(files)); },
+  scanRevenue(file) { return enqueueScan(() => scanRevenue(file)); },
+  async exportDashboard(input) { return new Blob([await createDashboardWorkbook(input)], { type: excelMime }); },
   async export(input, asImage) {
     const bytes = await createWorkbook(input);
-    return asImage ? imageLayout(bytes) : new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    return asImage ? imageLayout(bytes) : new Blob([bytes], { type: excelMime });
   },
 };

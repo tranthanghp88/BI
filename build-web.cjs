@@ -3,7 +3,7 @@ const esbuild = require('esbuild');
 const { cloudConfig } = require('./src/cloud-config');
 
 async function build() {
-  await cp('public', 'dist', { recursive: true, filter: source => !/[\\/]desktop-report\.(css|js)$/.test(source) });
+  await cp('public', 'dist', { recursive: true });
   await copyFile('node_modules/@supabase/supabase-js/dist/umd/supabase.js', 'dist/supabase.js');
   await writeFile('dist/bi-cloud.json', JSON.stringify(cloudConfig()));
   await mkdir('dist/ocr', { recursive: true });
@@ -18,7 +18,9 @@ async function build() {
   }
   await esbuild.build({ entryPoints: ['src/web-entry.js'], bundle: true, platform: 'browser', minify: true, outfile: 'dist/web.js' });
   const html = await readFile('public/index.html', 'utf8');
-  await writeFile('dist/index.html', html.replace('<script src="/app.js"', '<script src="/web.js" defer></script>\n  <script src="/app.js"'));
+  await writeFile('dist/index.html', html
+    .replace('<script src="/app.js"', '<script src="/web.js" defer></script>\n  <script src="/app.js"')
+    .replace('</head>', '<link rel="stylesheet" href="/desktop-report.css">\n  <script src="/desktop-report.js" defer></script>\n</head>'));
 }
 
 build().catch(error => { console.error(error); process.exitCode = 1; });
