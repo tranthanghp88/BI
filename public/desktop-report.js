@@ -977,11 +977,6 @@
       showEmployeeRate(row);
     }
   });
-  form.addEventListener('focusout', event => {
-    if (!event.target.dataset.numeric) return;
-    const value = readNumeric(event.target);
-    if (Number.isFinite(value)) event.target.value = formatInputNumber(value);
-  });
   input('reportType').addEventListener('change', () => {
     const store = input('reportType').value === 'store';
     const personal = input('reportType').value === 'personal';

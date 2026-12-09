@@ -8,7 +8,7 @@ const inputNumberFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always'
 function parseReportNumber(value) {
   const text = value.trim();
   if (!text) return null;
-  if (/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?$/.test(text)) {
+  if (/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d*)?$/.test(text)) {
     return Number(text.replaceAll('.', '').replace(',', '.'));
   }
   return /^-?\d+\.\d+$/.test(text) ? Number(text) : NaN;
@@ -17,6 +17,56 @@ function parseReportNumber(value) {
 function formatInputNumber(value) {
   return Number.isFinite(value) ? inputNumberFormat.format(value) : '';
 }
+
+function groupNumberInput(field, event) {
+  const original = field.value;
+  const start = field.selectionStart;
+  const end = field.selectionEnd;
+  let value = original;
+  const replacement = event.inputType === 'insertFromPaste' || event.inputType === 'insertReplacementText' ||
+    (event.data?.length > 1 && event.data === original);
+  if (replacement && /^-?\d+\.\d+$/.test(value) && !/^-?\d{1,3}\.\d{3}$/.test(value)) {
+    value = value.replace('.', ',');
+  }
+  if (!/^-?[\d.]*(?:,\d*)?$/.test(value)) return;
+  const ungrouped = value.replaceAll('.', '');
+  const comma = ungrouped.indexOf(',');
+  let integer = comma < 0 ? ungrouped : ungrouped.slice(0, comma);
+  if (comma >= 0 && (integer === '' || integer === '-')) integer += '0';
+  const fraction = comma < 0 ? '' : ungrouped.slice(comma);
+  const formatted = integer.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + fraction;
+  if (formatted === original) return;
+  function remap(position) {
+    const remaining = value.slice(position).replaceAll('.', '').length;
+    let index = formatted.length;
+    let count = remaining;
+    while (index > 0 && count > 0) {
+      if (formatted[--index] !== '.') count--;
+    }
+    return index;
+  }
+  field.value = formatted;
+  field.setSelectionRange(remap(start), remap(end), field.selectionDirection);
+}
+
+document.addEventListener('input', event => {
+  const field = event.target;
+  if (field.matches('input[data-numeric]') && !event.isComposing) groupNumberInput(field, event);
+}, true);
+
+document.addEventListener('beforeinput', event => {
+  const field = event.target;
+  if (!field.matches('input[data-numeric]') || event.isComposing || !event.cancelable ||
+      field.selectionStart !== field.selectionEnd) return;
+  const position = field.selectionStart;
+  const value = field.value;
+  const backward = event.inputType === 'deleteContentBackward' && value[position - 1] === '.' && /\d/.test(value[position - 2] || '');
+  const forward = event.inputType === 'deleteContentForward' && value[position] === '.' && /\d/.test(value[position + 1] || '');
+  if (!backward && !forward) return;
+  event.preventDefault();
+  field.setRangeText('', backward ? position - 2 : position, backward ? position : position + 2, 'start');
+  field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: event.inputType }));
+}, true);
 const employeeNames = new Map();
 const DEFAULT_COLORS = { greenFill: '#eaf7ef', greenText: '#00a65a', redFill: '#fdebec', redText: '#e00000' };
 let data = null;
@@ -141,7 +191,7 @@ function renderEditor() {
   const records = data.records.filter(record => catIds.has(record.categoryId) && empIds.has(record.employeeId));
   $('editBody').innerHTML = records.map(record => {
     const key = `${record.categoryId}|${record.employeeId}`;
-    const numberInput = (field, label) => `<input inputmode="decimal" aria-label="${label}" data-record="${escapeHtml(key)}" data-field="${field}" value="${formatInputNumber(record[field])}">`;
+    const numberInput = (field, label) => `<input inputmode="decimal" data-numeric="decimal" aria-label="${label}" data-record="${escapeHtml(key)}" data-field="${field}" value="${formatInputNumber(record[field])}">`;
     return `<tr class="${record.issues?.length ? 'flagged' : ''}"><td>${escapeHtml(categoryById.get(record.categoryId)?.label)}</td><td>${escapeHtml(employeeById.get(record.employeeId)?.name)}<br><small>${escapeHtml(record.employeeId)}</small></td><td>${numberInput('target', 'Target')}</td><td>${numberInput('actual', 'Lũy kế')}</td><td>${numberInput('projected', 'Hoàn thành dự kiến (%)')}</td><td class="issue-text">${escapeHtml(record.issues?.join(', ') || '—')}</td></tr>`;
   }).join('') || '<tr><td colspan="6">Chưa có dòng nhân viên trong phần đã chọn.</td></tr>';
   $('addCategory').innerHTML = data.categories.map(category => `<option value="${escapeHtml(category.id)}">${escapeHtml(category.label)}</option>`).join('');
