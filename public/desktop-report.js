@@ -20,6 +20,12 @@
     monthDaily: ['Bình quân/ngày', '99,6 tr'],
     monthGoal: ['Mục tiêu doanh thu tháng', '3.364 tr'],
   };
+  const groups = { regular: 'Thi đua thường', advanced: 'Thi đua vượt trội', unassigned: 'Chưa phân loại' };
+  const groupStorage = 'bi-kpi-category-groups-v1';
+  let savedGroups = new Map();
+  try {
+    savedGroups = new Map(JSON.parse(localStorage.getItem(groupStorage) || '[]'));
+  } catch { /* Use an empty classification if local storage is unavailable. */ }
   const panel = document.createElement('section');
   panel.className = 'dashboard upload-card';
   panel.innerHTML = `
@@ -28,7 +34,7 @@
     </div>
     <form id="desktopReportForm" class="hidden" novalidate>
       <div class="dashboard-fields">
-        <label>Mẫu xuất ảnh<select name="reportType"><option value="store">Kết quả siêu thị</option><option value="employee">KPI nhân viên</option></select></label>
+        <label>Mẫu xuất ảnh<select name="reportType"><option value="store">Kết quả siêu thị</option><option value="employee">KPI nhân viên</option><option value="personal">Cá nhân</option></select></label>
       </div>
       <div class="dashboard-fields">
         <label>Tên siêu thị<input name="shop" required maxlength="100"></label>
@@ -56,7 +62,14 @@
           <label data-employee class="hidden">Xếp hạng theo <select name="rank"><option value="revenue">Doanh thu quy đổi</option><option value="revenueRate">% hoàn thành target doanh thu</option><option value="bill">Số bill</option></select></label>
         </div>
         <p data-control="kpiStatus" class="status" role="status"></p>
-        <div class="table-scroll"><table><thead><tr><th class="dashboard-user">USER</th><th>Nhân viên</th><th data-employee class="hidden">Target QĐ (triệu)</th><th>Lũy kế QĐ (triệu)</th><th data-employee class="hidden">Tổng bill</th><th data-employee class="hidden">Tỷ trọng (%)</th><th></th></tr></thead><tbody data-control="employees"></tbody></table></div>
+        <div class="table-scroll"><table><thead><tr><th class="dashboard-user">USER</th><th>Nhân viên</th><th data-employee class="hidden">Target QĐ (triệu)</th><th>Lũy kế QĐ (triệu)</th><th data-employee class="hidden">Tổng bill</th><th data-employee class="hidden">Tỷ trọng (%)</th><th data-personal class="hidden">DT trả chậm (triệu)</th><th data-personal class="hidden">Nhận xét của QL</th><th></th></tr></thead><tbody data-control="employees"></tbody></table></div>
+      </section>
+      <section data-employee class="hidden">
+        <h3>Hạng mục ngành hàng thi đua</h3>
+        <div class="dashboard-fields">
+          <label>Lọc theo hạng mục<select name="categoryGroup"><option value="all">Tất cả</option>${Object.entries(groups).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
+        </div>
+        <div class="table-scroll"><table><thead><tr><th>Ngành hàng</th><th>Hạng mục</th><th class="hidden" data-personal>Target chung từng ngành</th></tr></thead><tbody data-control="categoryRows"></tbody></table></div>
       </section>
       <section data-store>
         <h3>Cơ cấu doanh thu theo ngành hàng</h3>
@@ -131,6 +144,27 @@
     rate.classList.toggle('hidden', input('reportType').value === 'store');
     row.addEventListener('input', () => showEmployeeRate(row));
     showEmployeeRate(row);
+    const personalFields = [
+      ['deferred', 'DT trả chậm', 'input'],
+      ['comment', 'Nhận xét của QL', 'textarea'],
+    ];
+    for (const [key, label, tag] of personalFields) {
+      const field = document.createElement(tag);
+      field.dataset.key = key;
+      field.setAttribute('aria-label', label);
+      if (tag === 'input') {
+        field.type = 'number';
+        field.min = '0';
+        field.step = 'any';
+      } else {
+        field.maxLength = 2000;
+        field.rows = 2;
+      }
+      const cell = row.insertCell();
+      cell.dataset.personal = '';
+      cell.classList.toggle('hidden', input('reportType').value !== 'personal');
+      cell.append(field);
+    }
     addRemoveButton(row);
   }
 
@@ -214,9 +248,43 @@
   }
 
   function employees() {
-    return Array.from(table.rows, row => Object.fromEntries(Array.from(row.querySelectorAll('input'), field =>
+    return Array.from(table.rows, row => Object.fromEntries(Array.from(row.querySelectorAll('[data-key]'), field =>
       [field.dataset.key, field.type === 'number' ? (field.value === '' ? null : field.valueAsNumber) : field.value.trim()]))).filter(person =>
-      person.id || person.name || [person.revenueTarget, person.revenue, person.bill].some(value => value !== null));
+      person.id || person.name || person.comment || [person.revenueTarget, person.revenue, person.bill, person.deferred].some(value => value !== null));
+  }
+
+  function loadCategoryOptions(categories) {
+    const rows = control('categoryRows');
+    const targets = new Map(Array.from(rows.rows, row =>
+      [row.dataset.category, row.querySelector('input').value]));
+    rows.replaceChildren();
+    for (const category of categories) {
+      const row = rows.insertRow();
+      row.dataset.category = category.id;
+      row.insertCell().textContent = category.label;
+      const group = document.createElement('select');
+      group.setAttribute('aria-label', `Hạng mục ${category.label}`);
+      for (const [key, label] of Object.entries(groups)) group.add(new Option(label, key));
+      const stored = savedGroups.get(category.id);
+      group.value = Object.hasOwn(groups, stored) ? stored : 'unassigned';
+      group.addEventListener('change', () => {
+        savedGroups.set(category.id, group.value);
+        try {
+          localStorage.setItem(groupStorage, JSON.stringify([...savedGroups]));
+        } catch { /* Keep the classification for the current session. */ }
+      });
+      row.insertCell().append(group);
+      const target = document.createElement('input');
+      target.setAttribute('aria-label', `Target chung ${category.label}`);
+      target.type = 'number';
+      target.min = '0';
+      target.step = 'any';
+      target.value = targets.get(category.id) || '';
+      const cell = row.insertCell();
+      cell.dataset.personal = '';
+      cell.classList.toggle('hidden', input('reportType').value !== 'personal');
+      cell.append(target);
+    }
   }
 
   const revenueRate = person => person.revenueTarget > 0 && Number.isFinite(person.revenue)
@@ -226,6 +294,7 @@
     const current = BIReportSession.dashboardData();
     if (!current?.employees.length) return message('kpiStatus', 'Hãy quét hoặc mở một báo cáo có nhân viên đã chọn.', true);
     kpi = current;
+    loadCategoryOptions(current.categories);
     importMix(current);
     for (const field of ['shop', 'period', 'date']) {
       if (!input(field).value) input(field).value = current.metadata[field === 'date' ? 'reportDate' : field] || '';
@@ -280,7 +349,13 @@
     if (new Set(ids).size !== ids.length) throw new Error('Mỗi USER chỉ được dùng một lần.');
     const values = Object.fromEntries(Object.keys(fields).map(key => [key, input(key).valueAsNumber]));
     const rank = input('rank');
-    const categories = kpi?.categories || [];
+    const categoryOptions = new Map(Array.from(control('categoryRows').rows, row => [
+      row.dataset.category, { group: row.querySelector('select').value, commonTarget: row.querySelector('input').valueAsNumber },
+    ]));
+    const filter = input('categoryGroup').value;
+    const categories = (kpi?.categories || []).map(category => ({
+      ...category, ...categoryOptions.get(category.id),
+    })).filter(category => filter === 'all' || category.group === filter);
     const selectedCategory = rank.selectedOptions[0].dataset.category;
     const importedIds = new Set(kpi?.employees.map(person => person.id));
     const records = new Map();
@@ -378,7 +453,8 @@
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, width, banner);
     });
-    text(type === 'store' ? 'BÁO CÁO KẾT QUẢ SIÊU THỊ' : 'BÁO CÁO KPI NHÂN VIÊN', margin, 15, 25, 'white', true);
+    const title = { store: 'BÁO CÁO KẾT QUẢ SIÊU THỊ', employee: 'BÁO CÁO KPI NHÂN VIÊN', personal: 'ĐÁNH GIÁ KPI CÁ NHÂN' }[type];
+    text(title, margin, 15, 25, 'white', true);
     heading.forEach((line, index) => text(line, margin, 44 + 42 * index, 36, yellow, true));
     const periodLines = wrap(report.period, 300, 19, true);
     rect(width - margin - 324, 18, 324, Math.max(39, 14 + periodLines.length * 22), yellow);
@@ -398,7 +474,7 @@
       ['#dce6ef', '#445874'],
       ['#ffd4a6', '#813d13'],
     ];
-    function drawTable(labels, widths, rows, withMedals = false) {
+    function drawTable(labels, widths, rows, withMedals = false, percentageColumns = null) {
       const wrappedRows = [labels, ...rows].map((row, index) =>
         row.map((value, col) => wrap(value, widths[col] - 20, index ? 17 : 16, !index)));
       wrappedRows.forEach((row, index) => {
@@ -408,7 +484,8 @@
         row.forEach((lines, col) => {
           const value = index && rows[index - 1][col];
           const ratio = /%$/.test(value) ? Number(value.replaceAll('.', '').replace(',', '.').slice(0, -1)) : NaN;
-          const color = Number.isFinite(ratio) ? (ratio >= 100 ? '#18704b' : '#ad2235') : navy;
+          const color = Number.isFinite(ratio) && (!percentageColumns || percentageColumns.includes(col))
+            ? (ratio >= 100 ? '#18704b' : '#ad2235') : navy;
           const badge = withMedals && index && col === 0 ? medals[Number(value) - 1] : null;
           if (badge) {
             const medalY = y + 15;
@@ -443,6 +520,49 @@
     const personName = person => person.id ? `${person.id} - ${person.name}` : person.name;
     if (type === 'store') {
       y = drawStore(y);
+    } else if (type === 'personal') {
+      if (!report.people.length) throw new Error('Nhập hoặc lấy dữ liệu nhân viên từ bảng đã quét.');
+      for (const person of report.people) {
+        const name = wrap(personName(person), content - 28, 21, true);
+        const nameHeight = name.length * 26 + 18;
+        rect(margin, y, content, nameHeight, navy);
+        name.forEach((line, index) => text(line, margin + 14, y + 8 + index * 26, 21, '#ffdf69', true));
+        y += nameHeight + 6;
+        const deferredRate = person.revenue > 0 && Number.isFinite(person.deferred)
+          ? person.deferred / person.revenue * 100 : null;
+        drawTable(
+          ['Target QĐ (triệu)', 'Lũy kế QĐ (triệu)', '% HT doanh thu', 'DT trả chậm (triệu)', 'Tỷ lệ trả chậm'],
+          Array(5).fill(content / 5),
+          [[number(person.revenueTarget), number(person.revenue), number(revenueRate(person), '%'),
+            number(person.deferred), number(deferredRate, '%')]],
+          false, [2],
+        );
+        for (const [group, label] of Object.entries(groups)) {
+          const categories = report.categories.filter(category => category.group === group);
+          if (!categories.length) continue;
+          section(label.toLocaleUpperCase('vi'));
+          drawTable(
+            ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
+            [content - 540, 180, 180, 180],
+            categories.map(category => {
+              const source = report.record(person, category.id);
+              const target = Number.isFinite(category.commonTarget) ? category.commonTarget : source?.target;
+              let projected = source?.projected;
+              if (Number.isFinite(category.commonTarget) && target !== source?.target) {
+                projected = target > 0 && source?.target > 0 && Number.isFinite(projected)
+                  ? projected * source.target / target : NaN;
+              }
+              return [category.label, number(target), number(source?.actual), number(projected, '%')];
+            }),
+          );
+        }
+        section('NHẬN XÉT CỦA QUẢN LÝ');
+        const lines = wrap(person.comment || '—', content - 28, 18);
+        const noteHeight = lines.length * 24 + 20;
+        rect(margin, y, content, noteHeight, '#fff4c5');
+        lines.forEach((line, index) => text(line, margin + 14, y + 9 + index * 24, 18));
+        y += noteHeight + 34;
+      }
     } else {
       if (!report.people.length) throw new Error('Nhập hoặc lấy dữ liệu nhân viên từ bảng đã quét.');
       section('KPI NHÂN VIÊN');
@@ -465,8 +585,19 @@
         true,
       );
       if (report.categories.length) section('THI ĐUA THEO NGÀNH HÀNG');
-      for (let start = 0; start < report.categories.length; start += 3) {
-        const categories = report.categories.slice(start, start + 3);
+      const batches = Object.entries(groups).flatMap(([key, label]) => {
+        const selected = report.categories.filter(category => category.group === key);
+        const batches = [];
+        for (let start = 0; start < selected.length; start += 3) {
+          batches.push({ categories: selected.slice(start, start + 3), label: start === 0 ? label : '' });
+        }
+        return batches;
+      });
+      for (const { categories, label } of batches) {
+        if (label) {
+          text(label, margin + 10, y + 5, 17, navy, true);
+          y += 29;
+        }
         const nameWidth = 300;
         const groupWidth = (content - nameWidth) / categories.length;
         const headings = categories.map(category => wrap(category.label, groupWidth - 24, 17, true));
@@ -688,8 +819,10 @@
   });
   input('reportType').addEventListener('change', () => {
     const store = input('reportType').value === 'store';
+    const personal = input('reportType').value === 'personal';
     panel.querySelectorAll('[data-store]').forEach(element => element.classList.toggle('hidden', !store));
     panel.querySelectorAll('[data-employee]').forEach(element => element.classList.toggle('hidden', store));
+    panel.querySelectorAll('[data-personal]').forEach(element => element.classList.toggle('hidden', !personal));
     canvas.classList.add('hidden');
     message('status', '');
   });
@@ -710,7 +843,7 @@
         if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
         const link = document.createElement('a');
         link.href = URL.createObjectURL(blob);
-        const title = type === 'store' ? 'Kết quả siêu thị' : 'KPI nhân viên';
+        const title = { store: 'Kết quả siêu thị', employee: 'KPI nhân viên', personal: 'KPI cá nhân' }[type];
         link.download = `${title} ${report.shop} ${report.period}.png`.replace(/[<>:"/\\|?*]/g, '-');
         link.click();
         setTimeout(() => URL.revokeObjectURL(link.href), 10000);
