@@ -349,4 +349,4 @@ function mergeScans(scans) {
   return result;
 }
 
-module.exports = { linesFromTsv, parseScreenshot, mergeScans, cleanCategory, parseNumber, recordIssues, refineMobileNames };
+module.exports = { linesFromTsv, parseScreenshot, mergeScans, cleanCategory, cleanMobileHeading, parseNumber, parsePercent, recordIssues, refineMobileNames };

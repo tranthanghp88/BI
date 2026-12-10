@@ -2,7 +2,7 @@ const { createWorker, PSM } = require('tesseract.js');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./parser');
 const { createWorkbook, createDashboardWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
-const { parseRevenueCards } = require('./revenue-ocr');
+const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
 
 let workerPromise;
 let scanQueue = Promise.resolve();
@@ -90,12 +90,17 @@ async function scan(files) {
   return mergeScans(scans);
 }
 
-async function scanRevenue(file) {
+async function scanRevenue(file, mode) {
   if (file.size > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
   const bitmap = await createImageBitmap(file);
   try {
     const ocr = await worker();
     await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    if (mode === 'categories') {
+      const { data } = await ocr.recognize(file, {}, { tsv: true });
+      return await readRealtimeCategories(ocr, data.tsv, bitmap.width, bitmap.height,
+        box => nameCrop(bitmap, box, false));
+    }
     const middle = Math.floor(bitmap.width / 2);
     const columns = [];
     const canvas = document.createElement('canvas');
@@ -105,7 +110,7 @@ async function scanRevenue(file) {
       canvas.getContext('2d').drawImage(bitmap, left, 0, width, bitmap.height, 0, 0, width, bitmap.height);
       columns.push((await ocr.recognize(canvas)).data.text);
     }
-    const report = parseRevenueCards(...columns);
+    const report = mode === 'realtime' ? parseRealtimeCards(...columns) : parseRevenueCards(...columns);
     if (!Object.keys(report.values).some(key => key !== 'progress')) {
       throw new Error('Không đọc được số liệu doanh thu. Hãy dùng ảnh chụp các ô doanh thu hoặc nhập tay.');
     }
@@ -118,7 +123,7 @@ async function scanRevenue(file) {
 const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 globalThis.BIWeb = {
   scan(files) { return enqueueScan(() => scan(files)); },
-  scanRevenue(file) { return enqueueScan(() => scanRevenue(file)); },
+  scanRevenue(file, mode) { return enqueueScan(() => scanRevenue(file, mode)); },
   async exportDashboard(input) { return new Blob([await createDashboardWorkbook(input)], { type: excelMime }); },
   async export(input, asImage) {
     const bytes = await createWorkbook(input);

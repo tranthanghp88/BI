@@ -11,6 +11,8 @@
 .desktop-scan .desktop-drop-target.dragging { border-color: #438a52; background: #d7f0df; }
 .desktop-scan-result { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
 .desktop-scan-result .status { margin: 0; }
+.realtime-sources { margin-top: 14px; }
+.realtime-sources > summary { cursor: pointer; color: #185c2f; font-size: 14px; font-weight: 700; }
 #desktopReview { scroll-margin-top: 12px; }
 @media (max-width: 760px) { .desktop-scan .desktop-sources { grid-template-columns: 1fr; } }
 .dashboard h2, .dashboard h3 { margin: 0 0 12px; }

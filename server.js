@@ -3,7 +3,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./src/parser');
 const { cloudConfig } = require('./src/cloud-config');
-const { parseRevenueCards } = require('./src/revenue-ocr');
+const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./src/revenue-ocr');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
@@ -72,6 +72,7 @@ async function recognizeImages(images) {
   const sharp = require('sharp');
   const { PSM } = require('tesseract.js');
   const worker = await getWorker();
+  await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
   const scans = [];
   for (const image of images) {
     if (typeof image?.data !== 'string' || !image.data) throw new Error('Thiếu dữ liệu ảnh.');
@@ -125,7 +126,7 @@ async function recognizeImages(images) {
   return scans;
 }
 
-async function recognizeRevenue(image) {
+async function recognizeRevenue(image, mode) {
   if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new Error('Hãy chọn ảnh doanh thu.');
   const bytes = Buffer.from(image.split(',').pop(), 'base64');
   if (bytes.length > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
@@ -134,13 +135,20 @@ async function recognizeRevenue(image) {
   const upright = await sharp(bytes).autoOrient().png().toBuffer();
   const { width, height } = await sharp(upright).metadata();
   const worker = await getWorker();
+  const { PSM } = require('tesseract.js');
+  await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+  if (mode === 'categories') {
+    const { data } = await worker.recognize(upright, {}, { tsv: true });
+    return readRealtimeCategories(worker, data.tsv, width, height,
+      box => sharp(upright).extract(box).resize({ width: box.width * 3 }).grayscale().png().toBuffer());
+  }
   const middle = Math.floor(width / 2);
   const columns = [];
   for (const [left, columnWidth] of [[0, middle], [middle, width - middle]]) {
     const column = await sharp(upright).extract({ left, top: 0, width: columnWidth, height }).png().toBuffer();
     columns.push((await worker.recognize(column)).data.text);
   }
-  const report = parseRevenueCards(...columns);
+  const report = mode === 'realtime' ? parseRealtimeCards(...columns) : parseRevenueCards(...columns);
   if (!Object.keys(report.values).some(key => key !== 'progress')) {
     throw new Error('Không đọc được số liệu doanh thu. Hãy dùng ảnh chụp các ô doanh thu hoặc nhập tay.');
   }
@@ -166,7 +174,7 @@ const server = http.createServer(async (req, res) => {
     if (desktopReport && req.method === 'GET' && url.pathname === '/desktop-report.css') return await serveFile(res, 'desktop-report.css', 'text/css; charset=utf-8');
     if (desktopReport && req.method === 'POST' && url.pathname === '/api/scan-revenue') {
       const input = await readJson(req, 17 * 1024 * 1024);
-      const job = scanQueue.then(() => recognizeRevenue(input.image));
+      const job = scanQueue.then(() => recognizeRevenue(input.image, input.mode));
       scanQueue = job.catch(() => {});
       return json(res, 200, await job);
     }

@@ -19,6 +19,14 @@
     monthDaily: ['Bình quân/ngày', '99,6 tr'],
     monthGoal: ['Mục tiêu doanh thu tháng', '3.364 tr'],
   };
+  const realtimeFields = {
+    actual: 'DT quy đổi (triệu)',
+    loan: 'DT quy đổi khoản vay (triệu)',
+    target: 'Target ngày (triệu)',
+    growth3m: 'TT vs TB 3 tháng (%)',
+    ssg: 'SSG hôm nay (%)',
+    installment: 'Tỷ trọng trả chậm (%)',
+  };
   const groups = { regular: 'Thi đua thường', advanced: 'Thi đua vượt trội', unassigned: 'Chưa phân loại' };
   const groupStorage = 'bi-kpi-category-groups-v1';
   let savedGroups = new Map();
@@ -33,10 +41,10 @@
     </div>
     <form id="desktopReportForm" class="hidden" novalidate>
       <div class="dashboard-fields">
-        <label>Mẫu báo cáo<select name="reportType"><option value="store">Kết quả siêu thị</option><option value="employee">Doanh thu nhân viên</option><option value="personal">Cá nhân</option></select></label>
+        <label>Mẫu báo cáo<select name="reportType"><option value="store">Doanh thu lũy kế</option><option value="realtime">Doanh thu realtime</option><option value="employee">Doanh thu nhân viên</option><option value="personal">Cá nhân</option></select></label>
       </div>
       <div class="dashboard-fields">
-        <label>Kỳ báo cáo<input name="period" placeholder="Tháng 12/2026" required maxlength="40"></label>
+        <label data-period>Kỳ báo cáo<input name="period" placeholder="Tháng 12/2026" required maxlength="40"></label>
         <label data-progress>Tiến độ tháng<input name="progress" placeholder="6/31" maxlength="5" pattern="[0-9]{1,2}/[0-9]{2}"></label>
       </div>
       <section data-store>
@@ -45,7 +53,21 @@
         <div class="dashboard-fields">${Object.entries(fields).map(([key, label]) =>
           `<label>${label}<input name="${key}" inputmode="decimal" data-numeric="decimal"></label>`).join('')}</div>
       </section>
-      <section>
+      <section data-realtime class="hidden">
+        <h3>Doanh thu realtime</h3>
+        <label class="scope-check hidden"><input name="confirmRealtimeScope" type="checkbox"> Xác nhận ảnh kỳ realtime thuộc siêu thị này.</label>
+        <div class="dashboard-fields">
+          <label>Giờ đổ báo cáo<input name="realtimeTime" type="time"></label>
+          ${Object.entries(realtimeFields).map(([key, label]) => `<label>${label}<input name="realtime_${key}" inputmode="decimal" data-numeric="${key === 'target' ? 'positive' : 'decimal'}"></label>`).join('')}
+        </div>
+      </section>
+      <section data-realtime class="hidden">
+        <h3>Doanh thu ngành hàng realtime</h3>
+        <p class="dashboard-hint">Ảnh này có % HT ngày. Nhập riêng % dự kiến nếu bạn có số liệu.</p>
+        <div class="table-scroll"><table><thead><tr><th>Ngành hàng</th><th>Đơn vị</th><th>Target ngày</th><th>Thực hiện</th><th>% HT ngày</th><th>% dự kiến</th><th></th></tr></thead><tbody data-control="realtimeRows"></tbody></table></div>
+        <button class="button secondary dashboard-add" type="button" data-control="addRealtime">Thêm ngành hàng</button>
+      </section>
+      <section data-staff>
         <h3>Doanh thu nhân viên</h3>
         <div class="action-buttons">
           <button class="button secondary" type="button" data-control="import">Lấy doanh thu từ bảng đã quét</button>
@@ -118,6 +140,17 @@
   $('imageInput').hidden = false;
   $('dropzone').classList.add('desktop-drop-target');
   $('scanBtn').textContent = 'Quét ảnh';
+  sourceActions.insertAdjacentHTML('afterend', `
+    <details class="realtime-sources">
+      <summary>Ảnh nguồn doanh thu realtime</summary>
+      <div class="desktop-sources">
+        <div class="desktop-source"><label class="button secondary desktop-file-button">Thêm ảnh tổng realtime<input data-source="realtimeImage" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <span data-source="realtimeImageName">Chưa chọn ảnh</span><button type="button" class="button secondary" data-source="realtimeScan">Quét tổng realtime</button></div>
+        <div class="desktop-source"><label class="button secondary desktop-file-button">Thêm ảnh ngành hàng realtime<input data-source="categoryImage" type="file" accept="image/png,image/jpeg,image/webp"></label>
+          <span data-source="categoryImageName">Chưa chọn ảnh</span><button type="button" class="button secondary" data-source="categoryScan">Quét ngành hàng realtime</button></div>
+      </div>
+      <p data-source="realtimeReadStatus" class="status" role="status"></p>
+    </details>`);
   $('shopInput').closest('label').firstChild.textContent = 'Tên siêu thị';
   $('reportDateInput').closest('label').firstChild.textContent = 'Ngày chốt số';
   $('status').insertAdjacentHTML('afterend', `
@@ -397,7 +430,80 @@
     }
   }
 
+  function addRealtimeCategory(item = {}) {
+    const row = control('realtimeRows').insertRow();
+    const labels = { name: 'Ngành hàng realtime', unit: 'Đơn vị', target: 'Target ngày ngành hàng', actual: 'Thực hiện ngành hàng', rate: '% HT ngày ngành hàng', projected: '% dự kiến ngành hàng' };
+    for (const [key, label] of Object.entries(labels)) {
+      const field = document.createElement('input');
+      field.setAttribute('aria-label', label);
+      if (key === 'name' || key === 'unit') {
+        field.value = item[key] || (key === 'unit' ? 'triệu' : '');
+      } else {
+        numericField(field);
+        field.value = formatInputNumber(item[key]);
+      }
+      row.insertCell().append(field);
+    }
+    addRemoveButton(row);
+  }
+
+  async function readRealtime(mode, imageKey) {
+    const imageField = source(imageKey);
+    const file = imageField.files[0];
+    if (!file) return message('realtimeReadStatus', 'Hãy chọn ảnh nguồn realtime.', true);
+    if (file.size > 12 * 1024 * 1024) return message('realtimeReadStatus', 'Ảnh vượt quá 12 MB.', true);
+    const buttons = [source('realtimeScan'), source('categoryScan')];
+    for (const button of buttons) button.disabled = true;
+    imageField.disabled = true;
+    message('realtimeReadStatus', 'Đang đọc ảnh realtime…');
+    try {
+      const result = globalThis.BIWeb ? await BIWeb.scanRevenue(file, mode)
+        : await (await postReport('/api/scan-revenue', { image: await fileToDataUrl(file), mode })).json();
+      if (mode === 'categories') {
+        control('realtimeRows').replaceChildren();
+        result.forEach(addRealtimeCategory);
+        message('realtimeReadStatus', `Đã đọc ${result.length} ngành hàng. Đối chiếu các ô trước khi xuất.`);
+      } else {
+        for (const key of Object.keys(realtimeFields)) {
+          if (key !== 'target') input(`realtime_${key}`).value = formatInputNumber(result.values[key]);
+        }
+        const confirm = input('confirmRealtimeScope');
+        confirm.required = result.companyScope;
+        confirm.checked = false;
+        confirm.parentElement.classList.toggle('hidden', !result.companyScope);
+        message('realtimeReadStatus', 'Đã đọc ảnh tổng realtime. Nhập Target ngày trong phần Lập báo cáo.');
+      }
+    } catch (error) {
+      message('realtimeReadStatus', error.message, true);
+    } finally {
+      imageField.disabled = false;
+      for (const button of buttons) button.disabled = false;
+    }
+  }
+
+  function realtimeData() {
+    const shop = $('shopInput').value.trim();
+    const date = readReportDate();
+    if (!shop || !date) throw new Error('Nhập tên siêu thị và ngày chốt số hợp lệ.');
+    const values = Object.fromEntries(Object.keys(realtimeFields).map(key => [key, readNumeric(input(`realtime_${key}`))]));
+    const time = input('realtimeTime').value || new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Ho_Chi_Minh', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).format(new Date());
+    const period = `${time.replace(':', 'h')}'`;
+    const rows = Array.from(control('realtimeRows').rows, row => {
+      const [name, unit, target, actual, rate, projected] = row.querySelectorAll('input');
+      return { name: name.value.trim(), unit: unit.value.trim(), target: readNumeric(target), actual: readNumeric(actual),
+        rate: readNumeric(rate), projected: readNumeric(projected) };
+    }).filter(row => row.name || [row.target, row.actual, row.rate, row.projected].some(Number.isFinite));
+    if (rows.some(row => !row.name)) throw new Error('Nhập tên cho từng ngành hàng realtime.');
+    if (!Number.isFinite(values.actual)) throw new Error('Quét ảnh tổng realtime hoặc nhập DT quy đổi.');
+    const total = values.actual + (values.loan ?? 0);
+    const rate = values.target > 0 ? total / values.target * 100 : null;
+    return { shop, date: displayDate(date), period, values, total, rate, rows, people: [], progress: '' };
+  }
+
   function reportData(type) {
+    if (type === 'realtime') return realtimeData();
     const people = employees();
     if (people.some(person => !person.name)) throw new Error('Nhập tên cho từng dòng nhân viên.');
     const ids = people.map(person => person.id).filter(Boolean);
@@ -479,12 +585,20 @@
   const asFraction = value => Number.isFinite(value) ? value / 100 : null;
   const deferredRate = person => person.revenue > 0 && Number.isFinite(person.deferred)
     ? person.deferred / person.revenue * 100 : null;
-  const reportTitles = { store: 'Kết quả siêu thị', employee: 'Doanh thu nhân viên', personal: 'KPI cá nhân' };
+  const reportTitles = { store: 'Kết quả siêu thị', realtime: 'Doanh thu realtime', employee: 'Doanh thu nhân viên', personal: 'KPI cá nhân' };
 
   function excelSheets(report, type) {
     const staff = report.people;
     const totals = report.values;
     const summary = (title, headers, rows, percentages = []) => ({ title, headers, rows, percentages });
+    if (type === 'realtime') return [{ name: reportTitles.realtime, blocks: [
+      summary('Doanh thu realtime', ['Thời điểm', 'DT quy đổi', 'DT khoản vay', 'Tổng doanh thu', 'Target ngày', '% HT Target ngày'],
+        [[report.period, totals.actual, totals.loan, report.total, totals.target, asFraction(report.rate)]], [5]),
+      summary('Chỉ số theo ảnh nguồn', ['TT vs TB 3 tháng', 'SSG hôm nay', 'Tỷ trọng trả chậm'],
+        [[asFraction(totals.growth3m), asFraction(totals.ssg), asFraction(totals.installment)]], [0, 1, 2]),
+      summary('Doanh thu ngành hàng realtime', ['Ngành hàng', 'Đơn vị', 'Target ngày', 'Thực hiện', '% HT ngày', '% dự kiến'],
+        report.rows.map(row => [row.name, row.unit, row.target, row.actual, asFraction(row.rate), asFraction(row.projected)]), [4, 5]),
+    ] }];
     const details = (people, personal) => {
       const blocks = [];
       for (const [group, label] of Object.entries(groups)) {
@@ -598,7 +712,7 @@
       ctx.fillStyle = gradient;
       ctx.fillRect(0, 0, width, banner);
     });
-    const title = { store: 'BÁO CÁO KẾT QUẢ SIÊU THỊ', employee: 'BÁO CÁO DOANH THU NHÂN VIÊN', personal: 'ĐÁNH GIÁ KPI CÁ NHÂN' }[type];
+    const title = { store: 'BÁO CÁO KẾT QUẢ SIÊU THỊ', realtime: 'BÁO CÁO DOANH THU REALTIME', employee: 'BÁO CÁO DOANH THU NHÂN VIÊN', personal: 'ĐÁNH GIÁ KPI CÁ NHÂN' }[type];
     text(title, margin, 15, personal ? 20 : 25, 'white', true);
     heading.forEach((line, index) => text(line, margin, 44 + headingStep * index, headingSize, yellow, true));
     const periodLines = wrap(report.period, periodWidth - 24, personal ? 15 : 19, true);
@@ -606,7 +720,8 @@
     periodLines.forEach((line, index) => text(line, width - margin - periodWidth + 12, 24 + index * 22, personal ? 15 : 19, '#102440', true));
     const elapsed = report.progress ? report.progress.split('/').map(Number) : [];
     const timing = elapsed.length ? `  •  Tiến độ ${report.progress} ngày (${Math.round(elapsed[0] / elapsed[1] * 100)}%)` : '';
-    text(`Lũy kế đến ${report.date}${timing}`, margin, banner - 40, personal ? 15 : 18, 'white');
+    text(type === 'realtime' ? `Ngày báo cáo ${report.date}` : `Lũy kế đến ${report.date}${timing}`,
+      margin, banner - 40, personal ? 15 : 18, 'white');
     rect(0, banner - 6, width, 6, yellow);
     let y = banner + 24;
     const section = label => {
@@ -619,7 +734,7 @@
       ['#dce6ef', '#445874'],
       ['#ffd4a6', '#813d13'],
     ];
-    function drawTable(labels, widths, rows, withMedals = false) {
+    function drawTable(labels, widths, rows, withMedals = false, percentageColors = true) {
       const wrappedRows = [labels, ...rows].map((row, index) =>
         row.map((value, col) => wrap(value, widths[col] - 20, index ? 17 : 16, !index)));
       wrappedRows.forEach((row, index) => {
@@ -629,7 +744,7 @@
         row.forEach((lines, col) => {
           const value = index && rows[index - 1][col];
           const ratio = /%$/.test(value) ? Number(value.replaceAll('.', '').replace(',', '.').slice(0, -1)) : NaN;
-          const color = Number.isFinite(ratio) ? (ratio >= 100 ? '#18704b' : '#ad2235') : navy;
+          const color = percentageColors && Number.isFinite(ratio) ? (ratio >= 100 ? '#18704b' : '#ad2235') : navy;
           const badge = withMedals && index && col === 0 ? medals[Number(value) - 1] : null;
           if (badge) {
             const medalY = y + 15;
@@ -662,7 +777,40 @@
     }
 
     const personName = person => person.id ? `${person.id} - ${person.name}` : person.name;
-    if (type === 'store') {
+    if (type === 'realtime') {
+      section('DOANH THU REALTIME');
+      const tileWidth = content / 3;
+      const rate = report.rate;
+      const color = rate >= 100 ? '#18704b' : '#ad2235';
+      const tiles = [
+        [`Doanh thu tại ${report.period}`, number(report.total, ' triệu'), navy],
+        ['Target ngày', number(report.values.target, ' triệu'), navy],
+        ['% HT Target ngày', number(rate, '%'), Number.isFinite(rate) ? color : muted],
+      ];
+      tiles.forEach(([label, value, ink], index) => {
+        const x = margin + tileWidth * index;
+        rect(x, y, tileWidth - 5, 114, '#fff');
+        text(label, x + 15, y + 12, 17, navy, true);
+        text(value, x + 15, y + 36, 30, ink, true);
+        if (index === 2 && Number.isFinite(rate)) {
+          const track = tileWidth - 35;
+          rect(x + 15, y + 88, track, 9, '#d4e2f1');
+          rect(x + 15, y + 88, track * Math.max(0, Math.min(rate / 100, 1)), 9, color);
+        }
+      });
+      y += 126;
+      drawTable(['TT vs TB 3 tháng', 'SSG hôm nay', 'Tỷ trọng trả chậm'], Array(3).fill(tileWidth),
+        [['growth3m', 'ssg', 'installment'].map(key => number(report.values[key], '%'))], false, false);
+      section('DOANH THU NGÀNH HÀNG REALTIME');
+      if (report.rows.length) {
+        drawTable(['Ngành hàng', 'Đơn vị', 'Target ngày', 'Thực hiện', '% HT ngày', '% dự kiến'],
+          [content - 680, 85, 145, 145, 145, 160],
+          report.rows.map(row => [row.name, row.unit, number(row.target), number(row.actual), number(row.rate, '%'), number(row.projected, '%')]));
+      } else {
+        text('Chưa có dữ liệu ngành hàng realtime.', margin + 12, y + 8, 17, muted);
+        y += 40;
+      }
+    } else if (type === 'store') {
       y = drawStore(y);
     } else if (personal) {
       if (!report.people.length) throw new Error('Nhập hoặc lấy dữ liệu nhân viên từ bảng đã quét.');
@@ -980,6 +1128,17 @@
     control('toggle').setAttribute('aria-expanded', String(!hidden));
   });
   source('ocr').addEventListener('click', scanRevenue);
+  const realtimeSources = [
+    ['realtime', 'realtimeImage', 'realtimeScan'],
+    ['categories', 'categoryImage', 'categoryScan'],
+  ];
+  for (const [mode, key, button] of realtimeSources) {
+    source(button).addEventListener('click', () => readRealtime(mode, key));
+    source(key).addEventListener('change', event => {
+      source(`${key}Name`).textContent = event.target.files[0]?.name || 'Chưa chọn ảnh';
+    });
+  }
+  control('addRealtime').addEventListener('click', () => addRealtimeCategory());
   source('image').addEventListener('change', event => {
     source('filename').textContent = event.target.files[0]?.name || 'Chưa chọn ảnh doanh thu';
     message('ocrStatus', '');
@@ -999,10 +1158,14 @@
   input('reportType').addEventListener('change', () => {
     const store = input('reportType').value === 'store';
     const personal = input('reportType').value === 'personal';
+    const realtime = input('reportType').value === 'realtime';
     panel.querySelectorAll('[data-store]').forEach(element => element.classList.toggle('hidden', !store));
-    panel.querySelectorAll('[data-employee]').forEach(element => element.classList.toggle('hidden', store));
+    panel.querySelectorAll('[data-employee]').forEach(element => element.classList.toggle('hidden', store || realtime));
     panel.querySelectorAll('[data-personal]').forEach(element => element.classList.toggle('hidden', !personal));
-    panel.querySelector('[data-progress]').classList.toggle('hidden', personal);
+    panel.querySelector('[data-progress]').classList.toggle('hidden', personal || realtime);
+    panel.querySelector('[data-period]').classList.toggle('hidden', realtime);
+    panel.querySelector('[data-staff]').classList.toggle('hidden', realtime);
+    panel.querySelectorAll('[data-realtime]').forEach(element => element.classList.toggle('hidden', !realtime));
     canvas.classList.add('hidden');
     message('status', '');
   });

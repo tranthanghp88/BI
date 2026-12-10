@@ -1,3 +1,7 @@
+const { linesFromTsv, cleanMobileHeading, parseNumber, parsePercent } = require('./parser');
+
+const normalize = text => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
+
 const fields = {
   actual: ['left', /\bdt quy doi\s*$/],
   forecast: ['left', /\bdt du kien/],
@@ -12,7 +16,6 @@ const fields = {
 };
 
 function parseRevenueCards(left, right) {
-  const normalize = text => text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
   const columns = { left: left.split(/\r?\n/), right: right.split(/\r?\n/) };
   const values = {};
   for (const [key, [side, label]] of Object.entries(fields)) {
@@ -34,4 +37,75 @@ function parseRevenueCards(left, right) {
   return { values, companyScope: /toan\s*cong\s*ty/.test(normalize(left)) };
 }
 
-module.exports = { parseRevenueCards };
+function parseRealtimeCards(left, right) {
+  if (!/dt\s*du\s*kien\s*ngay/.test(normalize(left)) || !/ht\s*target\s*ngay/.test(normalize(right))) {
+    throw new Error('Hãy chọn ảnh doanh thu realtime có các ô DT dự kiến ngày và % HT target ngày.');
+  }
+  const { values, companyScope } = parseRevenueCards(left, right);
+  const hasLoan = Number.isFinite(values.loan);
+  const loanLine = right.split(/\r?\n/).filter(line => line.trim());
+  const loanIndex = loanLine.findIndex(line => /dt quy doi.*vay/.test(normalize(line)));
+  if (!hasLoan && loanIndex >= 0 && /^[—–-]$/.test(loanLine[loanIndex + 1]?.trim() || '')) values.loan = 0;
+  if (!Number.isFinite(values.actual)) throw new Error('Chưa đọc được ô DT quy đổi trong ảnh realtime.');
+  return { values, companyScope };
+}
+
+function parseRealtimeCategories(tsv, width, includePosition = false) {
+  const lines = linesFromTsv(tsv);
+  const header = lines.find(line => line.left < width * 0.35 && normalize(line.text) === 'chuong trinh');
+  const target = lines.find(line => line.left >= width * 0.56 && line.left < width * 0.74 &&
+    header && Math.abs(line.top - header.top) < width * 0.075 && /\bngay\b/.test(normalize(line.text)));
+  const completion = lines.find(line => line.left >= width * 0.74 && line.left < width * 0.86 &&
+    header && Math.abs(line.top - header.top) < width * 0.075 && /\bngay\b/.test(normalize(line.text)));
+  if (!header || !target || !completion) throw new Error('Hãy chọn ảnh ngành hàng realtime có cột Target ngày và % HT ngày.');
+  const atColumn = (line, from, to) => line.right > width * from && line.right <= width * to;
+  const anchors = [];
+  for (const line of lines) {
+    if (line.top <= Math.max(target.top, completion.top) + width * 0.025) continue;
+    const numeric = atColumn(line, 0.42, 0.73) && parseNumber(line.text) !== null;
+    const percent = atColumn(line, 0.73, 0.86) && parsePercent(line.text) !== null;
+    if ((numeric || percent) && (!anchors.length || line.top - anchors.at(-1).top > width * 0.022)) anchors.push(line);
+  }
+  const rows = [];
+  for (const [index, anchor] of anchors.entries()) {
+    const before = anchors[index - 1]?.top ?? anchor.top - width * 0.085;
+    const after = anchors[index + 1]?.top ?? anchor.top + width * 0.085;
+    const parts = lines.filter(line => line.top >= (before + anchor.top) / 2 && line.top < (after + anchor.top) / 2);
+    const rawName = parts.filter(line => line.left > width * 0.065 && line.right <= width * 0.39 &&
+      /\p{L}/u.test(line.text)).map(line => line.text).join(' ');
+    let name = cleanMobileHeading(rawName.replace(/^(?:fr|wf|wr|ñ)\s+(?=tivi)/i, ''));
+    if (normalize(name) === 'bao hiem tong') name = 'Bảo hiểm tổng';
+    if (/^tablet & di[eé]n thoai android$/.test(normalize(name))) name = 'Tablet & Điện thoại Android';
+    if (normalize(name) === 'sim + vas') name = 'SIM + VAS';
+    if (!name) continue;
+    const sameLine = (from, to, parse) => parts
+      .filter(line => atColumn(line, from, to) && Math.abs(line.top - anchor.top) < width * 0.02)
+      .map(line => parse(line.text)).find(Number.isFinite) ?? null;
+    const dailyTarget = sameLine(0.56, 0.73, parseNumber);
+    const rate = sameLine(0.73, 0.86, parsePercent);
+    if (dailyTarget === null && rate === null) continue;
+    const row = { name, actual: sameLine(0.42, 0.56, parseNumber), target: dailyTarget, rate, unit: /\bSL\b/i.test(rawName) ? 'SL' : 'triệu' };
+    if (includePosition) row.top = anchor.top;
+    rows.push(row);
+  }
+  if (!rows.length) throw new Error('Không đọc được các dòng trong bảng ngành hàng realtime.');
+  return rows;
+}
+
+async function readRealtimeCategories(ocr, tsv, width, height, crop) {
+  const rows = parseRealtimeCategories(tsv, width, true);
+  for (const row of rows) {
+    for (const [key, start, end] of [['actual', 0.39, 0.557], ['target', 0.56, 0.726]]) {
+      if (row[key] !== null) continue;
+      const left = Math.round(width * start);
+      const top = Math.max(0, row.top - Math.round(width * 0.012));
+      const box = { left, top, width: Math.round(width * end) - left, height: Math.min(height - top, Math.round(width * 0.05)) };
+      const result = await ocr.recognize(await crop(box), { tessedit_pageseg_mode: '7' });
+      row[key] = parseNumber(result.data.text);
+    }
+    delete row.top;
+  }
+  return rows;
+}
+
+module.exports = { parseRevenueCards, parseRealtimeCards, parseRealtimeCategories, readRealtimeCategories };
