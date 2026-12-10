@@ -41,7 +41,7 @@
     </div>
     <form id="desktopReportForm" class="hidden" novalidate>
       <div class="dashboard-fields">
-        <label>Mẫu báo cáo<select name="reportType"><option value="store">Doanh thu lũy kế</option><option value="realtime">Doanh thu realtime</option><option value="employee">Doanh thu nhân viên</option><option value="personal">Cá nhân</option></select></label>
+        <label>Mẫu báo cáo<select name="reportType"><option value="store">Doanh thu lũy kế</option><option value="realtime">Doanh thu realtime</option><option value="personal">Cá nhân</option></select></label>
       </div>
       <div class="dashboard-fields">
         <label data-period>Kỳ báo cáo<input name="period" placeholder="Tháng 12/2026" required maxlength="40"></label>
@@ -641,8 +641,9 @@
       name: `NV ${index + 1}`,
       blocks: [
         staffBlock([person]),
-        summary('Trả chậm và đánh giá', ['DT trả chậm (triệu)', 'Tỷ lệ trả chậm', 'Nhận xét của QL'],
-          [[person.deferred, asFraction(deferredRate(person)), person.comment]], [1]),
+        summary('Trả chậm', ['DT trả chậm (triệu)', 'Tỷ lệ trả chậm'],
+          [[person.deferred, asFraction(deferredRate(person))]], [1]),
+        ...(person.comment ? [summary('Đánh giá', ['Nhận xét của QL'], [[person.comment]])] : []),
         ...details([person], true),
       ],
     }));
@@ -939,8 +940,9 @@
           }),
         );
       }
+      if (!person.comment) return top;
       subheading('NHẬN XÉT CỦA QUẢN LÝ');
-      const notes = wrap(person.comment || '—', cardWidth - 16, 13);
+      const notes = wrap(person.comment, cardWidth - 16, 13);
       const noteHeight = notes.length * 17 + 11;
       rect(left, top, cardWidth, noteHeight, '#fff4c5');
       notes.forEach((line, index) => text(line, left + 8, top + 5 + index * 17, 13));
