@@ -37,7 +37,7 @@ function parseRevenueCards(left, right) {
   return { values, companyScope: /toan\s*cong\s*ty/.test(normalize(left)) };
 }
 
-function parseRealtimeCards(left, right) {
+function parseRealtimeCards(left, right, { preserveBlank = false } = {}) {
   if (!/dt\s*du\s*kien\s*ngay/.test(normalize(left)) || !/ht\s*target\s*ngay/.test(normalize(right))) {
     throw new Error('Hãy chọn ảnh doanh thu realtime có các ô DT dự kiến ngày và % HT target ngày.');
   }
@@ -45,7 +45,7 @@ function parseRealtimeCards(left, right) {
   const hasLoan = Number.isFinite(values.loan);
   const loanLine = right.split(/\r?\n/).filter(line => line.trim());
   const loanIndex = loanLine.findIndex(line => /dt quy doi.*vay/.test(normalize(line)));
-  if (!hasLoan && loanIndex >= 0 && /^[—–-]$/.test(loanLine[loanIndex + 1]?.trim() || '')) values.loan = 0;
+  if (!preserveBlank && !hasLoan && loanIndex >= 0 && /^[—–-]$/.test(loanLine[loanIndex + 1]?.trim() || '')) values.loan = 0;
   if (!Number.isFinite(values.actual)) throw new Error('Chưa đọc được ô DT quy đổi trong ảnh realtime.');
   return { values, companyScope };
 }

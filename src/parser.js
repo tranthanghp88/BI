@@ -16,6 +16,7 @@ function linesFromTsv(tsv) {
     left: Math.min(...words.map(word => Number(word.left))),
     right: Math.max(...words.map(word => Number(word.left) + Number(word.width))),
     top: Math.min(...words.map(word => Number(word.top))),
+    bottom: Math.max(...words.map(word => Number(word.top) + Number(word.height))),
     confidence: words.reduce((sum, word) => sum + Number(word.confidence), 0) / words.length,
   })).sort((a, b) => a.top - b.top || a.left - b.left);
 }
@@ -160,7 +161,7 @@ function parseExportedCompetition(lines, width) {
       else if (key.startsWith('hutbuimaylockk')) name = 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm';
       else name = canonical[key] || name;
       if (!name) continue;
-      current = { id: name.toLocaleLowerCase('vi'), label: name, hasDetails: false };
+      current = { id: name.toLocaleLowerCase('vi'), label: name, hasDetails: false, sourceTop: line.top };
       if (/\bSL\b/i.test(label)) current.unit = 'quantity';
       categories.push(current);
       metrics(line, current);
@@ -169,14 +170,16 @@ function parseExportedCompetition(lines, width) {
     if (!current) continue;
     if (/^[\p{L}\d.]+_[\p{L}\d.]+_/u.test(label)) {
       metadata.shop ||= label;
+      current.shopTop = line.top;
       metrics(line, current, true);
       continue;
     }
-    const employee = label.match(/^(\d{4,7})\s*[-–]\s*(\p{L}.{2,})$/u);
+    const employee = label.match(/^([A-Za-z0-9][A-Za-z0-9_]{2,19})\s*[-–]\s*(\p{L}.{2,})$/u);
     if (!employee) continue;
-    const [, id, name] = employee;
+    const [, id, rawName] = employee;
+    const name = rawName.replace(/[.,;]+$/, '').trim();
     if (!employees.has(id)) employees.set(id, { id, name });
-    const record = { categoryId: current.id, employeeId: id, sourceTop: line.top, issues: [] };
+    const record = { categoryId: current.id, employeeId: id, sourceTop: line.top, idLeft: line.left, issues: [] };
     metrics(line, record);
     current.hasDetails = true;
     records.push(record);
@@ -219,7 +222,7 @@ function parseMobileTable(lines, width) {
     const shopLines = text(0.10, 0.122).filter(line => !/^(?:DT|ĐT|OT|SL)$/i.test(line.text));
     if (heading) {
       const id = heading.toLocaleLowerCase('vi');
-      category = categories.get(id) || { id, label: heading, hasDetails: false };
+      category = categories.get(id) || { id, label: heading, hasDetails: false, sourceTop: top };
       Object.assign(category, { actual, target, projected });
       const unitLabel = [headingText, ...text(0.10, 0.35).map(line => line.text)].join(' ');
       if (/\bSL\b/i.test(unitLabel)) category.unit = 'quantity';
@@ -235,6 +238,7 @@ function parseMobileTable(lines, width) {
         category.shopActual = actual;
         category.shopTarget = target;
         category.shopProjected = projected;
+        category.shopTop = top;
       }
       if (category && actual !== null && category.actual === actual && target !== null) {
         category.target = target;
@@ -266,7 +270,7 @@ function parseMobileTable(lines, width) {
       width: Math.round(width * 0.12), height: Math.round(width * 0.032) } : undefined;
     employees.set(employeeId, { id: employeeId, name, nameBox, nameRows, idBox });
     category.hasDetails = true;
-    const record = { categoryId: category.id, employeeId, actual, target, projected };
+    const record = { categoryId: category.id, employeeId, actual, target, projected, sourceTop: top, completion };
     record.issues = recordIssues(record, category).filter(issue => issue !== 'Kiểm tra số OCR');
     if (completion !== null && actual !== null && target > 0 && Math.abs(actual / target * 100 - completion) > 0.75) {
       record.issues.push('Kiểm tra lũy kế hoặc target');
@@ -325,7 +329,7 @@ async function refineMobileNames(scan, ocr, crop) {
   }
 }
 
-function parseScreenshot(tsv, width) {
+function parseScreenshot(tsv, width, { allowInferred = true } = {}) {
   const lines = linesFromTsv(tsv);
   const mobile = parseMobileTable(lines, width);
   if (mobile) return mobile;
@@ -377,7 +381,7 @@ function parseScreenshot(tsv, width) {
     let actual = valueAt(lines, line, width * 0.33, width * 0.46, parseNumber);
     let target = valueAt(lines, line, width * 0.46, width * 0.59, parseNumber);
     const projected = valueAt(lines, line, width * 0.79, width * 0.89, parsePercent);
-    ({ actual, target } = fixMissingDecimal(actual, target, projected, category));
+    if (allowInferred) ({ actual, target } = fixMissingDecimal(actual, target, projected, category));
     category.hasDetails = true;
     const record = { categoryId: category.id, employeeId: id, actual, target, projected, sourceTop: line.top, issues: [] };
     record.issues = recordIssues(record, category);

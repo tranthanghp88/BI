@@ -6,6 +6,13 @@
   let user;
   let offset = 0;
   let generation = 0;
+  globalThis.BIAccount = {
+    async sessionToken() {
+      if (!client || !user) return null;
+      const { data } = await client.auth.getSession();
+      return data.session?.access_token || null;
+    },
+  };
 
   function status(message, error = false, id = 'accountStatus') {
     get(id).textContent = message;

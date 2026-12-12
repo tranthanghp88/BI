@@ -1,10 +1,13 @@
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const { createHash } = require('node:crypto');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./src/parser');
 const { cloudConfig } = require('./src/cloud-config');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./src/revenue-ocr');
-const { readOverviewImage } = require('./src/overview-ocr');
+const { runOverviewPipeline, rereadCell } = require('./src/ocr-pipeline');
+const { estimateSkew, filterGray } = require('./src/ocr-preprocessor');
+const { safeThresholds } = require('./src/ocr-validator');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
@@ -12,6 +15,7 @@ const desktopReport = process.env.BI_PORTABLE === '1' || process.env.BI_DESKTOP_
 const dependencies = process.env.BI_PORTABLE === '1' ? process.env.BI_DEPS_DIR : undefined;
 let workerPromise;
 let scanQueue = Promise.resolve();
+const overviewCache = new Map();
 let dependenciesReady = !dependencies;
 
 async function waitForDependencies() {
@@ -127,10 +131,13 @@ async function recognizeImages(images) {
   return scans;
 }
 
-async function recognizeRevenue(image, mode) {
+async function recognizeRevenue(image, mode, options) {
   if (typeof image !== 'string' || !image.startsWith('data:image/')) throw new Error('Hãy chọn ảnh doanh thu.');
   const bytes = Buffer.from(image.split(',').pop(), 'base64');
   if (bytes.length > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
+  const thresholds = safeThresholds(options?.settings);
+  const cacheKey = mode === 'overview' ? createHash('sha256').update(bytes).update(JSON.stringify(thresholds)).digest('hex') : null;
+  if (cacheKey && overviewCache.has(cacheKey)) return overviewCache.get(cacheKey);
   await waitForDependencies();
   const sharp = require('sharp');
   const upright = await sharp(bytes).autoOrient().png().toBuffer();
@@ -138,15 +145,42 @@ async function recognizeRevenue(image, mode) {
   const worker = await getWorker();
   const { PSM } = require('tesseract.js');
   await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-  if (mode === 'overview') {
+  if (mode === 'overview' || mode === 'cell') {
     const crop = (box, scale) => sharp(upright).extract(box).resize({ width: box.width * scale }).png().toBuffer();
-    return readOverviewImage(worker, { image: upright, width, height, crop,
+    const input = { image: upright, width, height, crop,
       refineCrop: (box, native) => {
         const part = sharp(upright).extract(box);
         return (native === true ? part : part.resize({ width: box.width * (native === 'id' ? 5 : 4) })
           .grayscale().threshold(native === 'id' ? 205 : 175)).png().toBuffer();
       },
-    });
+      async preprocess(box, variant) {
+        const scale = box.height < 54 ? 3 : 2;
+        if (box.width * box.height * scale * scale > 2500000) throw new Error('Vùng quét quá lớn.');
+        const sized = await crop(box, scale);
+        const gray = async image => sharp(image).greyscale().raw().toBuffer({ resolveWithObject: true });
+        let { data, info } = await gray(sized);
+        const angle = estimateSkew(data, info.width, info.height);
+        if (angle) {
+          const rotated = await sharp(sized).rotate(-angle, { background: 'white' }).png().toBuffer();
+          ({ data, info } = await gray(rotated));
+        }
+        const pixels = filterGray(data, info.width, info.height, variant);
+        return sharp(Buffer.from(pixels), { raw: { width: info.width, height: info.height, channels: 1 } }).png().toBuffer();
+      },
+    };
+    if (mode === 'overview') {
+      const result = await runOverviewPipeline(worker, input, thresholds);
+      if (overviewCache.size >= 34) overviewCache.delete(overviewCache.keys().next().value);
+      overviewCache.set(cacheKey, result);
+      return result;
+    }
+    const { cell, variant } = options;
+    const box = cell?.box;
+    if (!box || !['number','percent','text','id'].includes(cell.type) ||
+      ![box.left, box.top, box.width, box.height].every(Number.isInteger) ||
+      box.left < 0 || box.top < 0 || box.width < 1 || box.height < 1 ||
+      box.left + box.width > width || box.top + box.height > height) throw new Error('Vùng quét không hợp lệ.');
+    return rereadCell(worker, input, cell, variant);
   }
   if (mode === 'categories') {
     const { data } = await worker.recognize(upright, {}, { tsv: true });
@@ -179,13 +213,14 @@ const server = http.createServer(async (req, res) => {
       if (!desktopReport) return await serveFile(res, 'index.html', 'text/html; charset=utf-8');
       const html = await fs.readFile(path.join(ROOT, 'public', 'index.html'), 'utf8');
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      return res.end(html.replace('</head>', '<link rel="stylesheet" href="/desktop-report.css">\n<script src="/desktop-report.js" defer></script>\n</head>'));
+      return res.end(html.replace('</head>', '<link rel="stylesheet" href="/desktop-report.css">\n<script src="/ocr-review.js" defer></script>\n<script src="/desktop-report.js" defer></script>\n</head>'));
     }
     if (desktopReport && req.method === 'GET' && url.pathname === '/desktop-report.js') return await serveFile(res, 'desktop-report.js', 'text/javascript; charset=utf-8');
+    if (desktopReport && req.method === 'GET' && url.pathname === '/ocr-review.js') return await serveFile(res, 'ocr-review.js', 'text/javascript; charset=utf-8');
     if (desktopReport && req.method === 'GET' && url.pathname === '/desktop-report.css') return await serveFile(res, 'desktop-report.css', 'text/css; charset=utf-8');
     if (desktopReport && req.method === 'POST' && url.pathname === '/api/scan-revenue') {
       const input = await readJson(req, 17 * 1024 * 1024);
-      const job = scanQueue.then(() => recognizeRevenue(input.image, input.mode));
+      const job = scanQueue.then(() => recognizeRevenue(input.image, input.mode, input));
       scanQueue = job.catch(() => {});
       return json(res, 200, await job);
     }

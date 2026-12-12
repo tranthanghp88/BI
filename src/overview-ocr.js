@@ -4,15 +4,23 @@ const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = requir
 const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   .replace(/[đð]/g, 'd').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
+function rememberCell(row, field, box, data) {
+  const lines = linesFromTsv(data.tsv || '');
+  if (lines.length !== 1) return;
+  row.ocrEvidence ||= {};
+  row.ocrEvidence[field] = { raw: lines[0].text, confidence: lines[0].confidence, box };
+}
+
 function profileIdentity(lines, width) {
+  const code = /^[A-Z0-9][A-Z0-9_]{2,19}\b/i;
   const id = lines.find(line => line.top < width * 0.12 && line.left < width * 0.35 &&
-    /^\d{4,7}\b/.test(line.text) && (/\bBP\b/i.test(line.text) ||
+    code.test(line.text) && (/\bBP\b/i.test(line.text) ||
       lines.some(other => Math.abs(other.top - line.top) < width * 0.016 &&
         other.left >= line.right && other.left < line.right + width * 0.055 && /^BP\b/i.test(other.text))));
   const name = id && lines.filter(line => line.top < id.top && line.top > id.top - width * 0.055 &&
     Math.abs(line.left - id.left) < width * 0.035 &&
     /^\p{L}[\p{L}\p{M} ]+$/u.test(line.text)).at(-1);
-  return name ? { id: id.text.match(/^\d+/)[0], name: name.text } : null;
+  return name ? { id: id.text.match(code)[0], name: name.text } : null;
 }
 
 function employeeProfile(lines, width) {
@@ -120,30 +128,63 @@ async function employeeRows(lines, width, ocr, crop) {
   return rows;
 }
 
-async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal }) {
+async function verifyExportedEmployeeIds(detail, width, height, ocr, crop) {
+  const employees = new Map(detail.employees.map(employee => [employee.id, employee]));
+  const conflicts = new Map();
+  for (const employee of detail.employees) {
+    if (!/^1\d{5,6}$/.test(employee.id)) continue;
+    const candidate = employees.get(employee.id.slice(1));
+    if (candidate && normalize(candidate.name) === normalize(employee.name)) conflicts.set(employee.id, candidate.id);
+  }
+  if (!conflicts.size) return;
+  for (const record of detail.records) {
+    const alternative = conflicts.get(record.employeeId);
+    if (!alternative) continue;
+    const left = Math.max(0, Math.round(record.idLeft - width * .003));
+    const top = Math.max(0, Math.round(record.sourceTop - width * .005));
+    const box = { left, top, width: Math.min(width - left, Math.round(width * .054)),
+      height: Math.min(height - top, Math.round(width * .024)) };
+    const { data } = await ocr.recognize(await crop(box, 4),
+      { tessedit_pageseg_mode: '7', tessedit_char_whitelist:'0123456789' });
+    if (data.text.trim() === alternative) record.employeeId = alternative;
+    else record.identityIssue = 'Mã nhân viên khác giữa các dòng. Đối chiếu ảnh gốc trước khi nhập.';
+  }
+  const retained = new Set(detail.records.map(record => record.employeeId));
+  detail.employees = detail.employees.filter(employee => !conflicts.has(employee.id) || retained.has(employee.id));
+}
+
+async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal, onSource }) {
   const result = await ocr.recognize(image, {}, { tsv: true, text: true });
   const lines = linesFromTsv(result.data.tsv);
+  onSource?.(lines);
   const text = normalize(result.data.text);
   const exported = parseExportedCompetition(lines, width);
   if (exported) {
     const { repairs, ...detail } = exported;
+    await verifyExportedEmployeeIds(detail, width, height, ocr, crop);
     for (const { destination, field, raw, left, right, top, quantity, percent } of repairs) {
       if (quantity && raw) continue;
       const boxTop = Math.max(0, Math.round(top - width * 0.004));
       const box = { left, top: boxTop, width: right - left, height: Math.min(height - boxTop, Math.round(width * 0.020)) };
       const { data } = await ocr.recognize(await crop(box, 4), {
         tessedit_pageseg_mode: '7', tessedit_char_whitelist: percent ? '0123456789.,%' : '0123456789.,',
-      });
+      }, { text:true, tsv:true });
       const value = data.text.trim();
       if (percent) {
         const rate = parsePercent(value);
-        if (rate !== null) destination[field] = rate;
+        if (rate !== null) {
+          destination[field] = rate;
+          rememberCell(destination, field, box, data);
+        }
         continue;
       }
       const amount = /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(value) ? parseNumber(value) : null;
-      if (amount !== null) destination[field] = amount;
+      if (amount !== null) {
+        destination[field] = amount;
+        rememberCell(destination, field, box, data);
+      }
       else if (quantity) destination[field] ??= parseNumber(value);
-      else destination[field] = value === raw ? Number(raw) / 100 : null;
+      else destination[field] = null;
     }
     const categories = new Map(detail.categories.map(category => [category.id, category]));
     for (const record of detail.records) {
@@ -155,21 +196,21 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       const box = { left, top, width: Math.round(width * 0.08), height: Math.min(height - top, Math.round(width * 0.024)) };
       const { data } = await ocr.recognize(await crop(box, 4), {
         tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,%',
-      });
+      }, { text:true, tsv:true });
       const projected = parsePercent(data.text.trim());
       if (projected === null) continue;
       const issues = recordIssues({ ...record, projected }, category);
-      if (issues.length < record.issues.length) Object.assign(record, { projected, issues });
-    }
-    for (const category of detail.categories) {
-      if (category.actual === 0 && category.target > 0) category.projected = 0;
+      if (issues.length < record.issues.length) {
+        Object.assign(record, { projected, issues });
+        rememberCell(record, 'projected', box, data);
+      }
     }
     const review = detail.records.filter(record => record.issues.some(issue => issue !== 'Thiếu target' || record.projected !== null));
     const names = new Map(detail.employees.map(employee => [employee.id, employee.name]));
     const examples = review.slice(0, 3).map(record =>
       `${names.get(record.employeeId)} / ${categories.get(record.categoryId)?.label}`);
     const more = review.length > examples.length ? ` và ${review.length - examples.length} dòng khác` : '';
-    return { kind: 'detail', detail, warning: review.length ? `Cần kiểm tra ${examples.join('; ')}${more}` : '' };
+    return { kind: 'detail', layout: 'exported-cumulative', detail, warning: review.length ? `Cần kiểm tra ${examples.join('; ')}${more}` : '' };
   }
   if (text.includes('so luot bill ban hang') && text.includes('nang suat')) {
     let identity = profileIdentity(lines, width);
@@ -193,8 +234,9 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       if (employee[key] !== null) continue;
       const box = { left: Math.round(width * left), top: Math.round(width * top),
         width: Math.round(width * span), height: Math.round(width * 0.062) };
-      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
+      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' }, { text:true, tsv:true });
       employee[key] = parse(data.text);
+      if (employee[key] != null) rememberCell(employee, key, box, data);
     }
     employee.target = await profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal);
     const missing = Object.entries({ revenue: 'doanh thu QĐ', projected: '% dự kiến', target: 'target cá nhân',
@@ -209,7 +251,7 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       const categoryData = await readRealtimeCategories(ocr, result.data.tsv, width, height, box => crop(box, 3), true);
       return { kind: 'categories', ...categoryData };
     }
-    const detail = parseScreenshot(result.data.tsv, width);
+    const detail = parseScreenshot(result.data.tsv, width, { allowInferred: false });
     if (detail.records.length) await refineMobileNames(detail, ocr, refineCrop);
     if (detail.categories.length) return { kind: 'detail', detail };
   }
@@ -220,7 +262,8 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       columns.push((await ocr.recognize(await crop({ left, top: 0, width: w, height }, 1))).data.text);
     }
     const realtime = /dt\s*du\s*kien\s*ngay/.test(normalize(columns[0]));
-    return { kind: realtime ? 'realtime' : 'store', ...(realtime ? parseRealtimeCards(...columns) : parseRevenueCards(...columns)) };
+    return { kind: realtime ? 'realtime' : 'store',
+      ...(realtime ? parseRealtimeCards(...columns, { preserveBlank: true }) : parseRevenueCards(...columns)) };
   }
   throw new Error('Chưa nhận diện được mẫu ảnh nguồn.');
 }

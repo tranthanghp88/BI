@@ -1,0 +1,59 @@
+function grayscale(data) {
+  return Uint8Array.from({ length: data.length / 4 }, (_, i) => Math.round(
+    data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722));
+}
+
+function estimateSkew(gray, width, height) {
+  if (width < 90 || height < 20) return 0;
+  const points = [];
+  for (let y = 1; y < height - 1; y++) {
+    for (let x = 2; x < width - 2; x += 2) if (gray[y * width + x] < 145) points.push([x, y]);
+  }
+  if (points.length < 28 || points.length > width * height * 0.23) return 0;
+  function energy(angle) {
+    const bins = new Uint32Array(height + Math.ceil(width * 0.12) + 2);
+    const slope = Math.tan(angle * Math.PI / 180);
+    for (const [x, y] of points) bins[Math.round(y - (x - width / 2) * slope + width * 0.06)]++;
+    return bins.reduce((sum, count) => sum + count * count, 0);
+  }
+  const baseline = energy(0);
+  let best = { angle: 0, score: baseline };
+  for (const angle of [-6, -4, -2, 2, 4, 6]) {
+    const score = energy(angle);
+    if (score > best.score) best = { angle, score };
+  }
+  return best.score > baseline * 1.18 ? best.angle : 0;
+}
+
+function filterGray(gray, width, height, variant) {
+  if (variant === 'gray') return gray;
+  if (variant === 'adaptive') {
+    const stride = width + 1;
+    const sums = new Uint32Array(stride * (height + 1));
+    for (let y = 1; y <= height; y++) {
+      let row = 0;
+      for (let x = 1; x <= width; x++) {
+        row += gray[(y - 1) * width + x - 1];
+        sums[y * stride + x] = row + sums[(y - 1) * stride + x];
+      }
+    }
+    return gray.map((value, i) => {
+      const x = i % width, y = Math.floor(i / width);
+      const left = Math.max(0, x - 11), right = Math.min(width, x + 12);
+      const top = Math.max(0, y - 11), bottom = Math.min(height, y + 12);
+      const sum = sums[bottom * stride + right] - sums[bottom * stride + left] -
+        sums[top * stride + right] + sums[top * stride + left];
+      return value < sum / ((right - left) * (bottom - top)) - 12 ? 0 : 255;
+    });
+  }
+  return gray.map((value, i) => {
+    const x = i % width, y = Math.floor(i / width);
+    if (x === 0 || x === width - 1 || y === 0 || y === height - 1) return value;
+    const neighbors = [gray[i - 1], gray[i + 1], gray[i - width], gray[i + width]];
+    const mean = neighbors.reduce((sum, item) => sum + item, 0) / 4;
+    const cleaned = neighbors.every(item => item > 240) && value > 175 ? mean : value;
+    return Math.min(255, Math.max(0, Math.round((cleaned - 135) * 1.33 + 135 + (cleaned - mean) * 0.35)));
+  });
+}
+
+module.exports = { grayscale, estimateSkew, filterGray };

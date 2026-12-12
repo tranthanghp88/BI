@@ -3,10 +3,13 @@ const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileName
 const { createWorkbook, createDashboardWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
-const { readOverviewImage } = require('./overview-ocr');
+const { runOverviewPipeline, rereadCell } = require('./ocr-pipeline');
+const { grayscale, estimateSkew, filterGray } = require('./ocr-preprocessor');
+const { parseObserved, safeThresholds } = require('./ocr-validator');
 
 let workerPromise;
 let scanQueue = Promise.resolve();
+const imageCache = new Map();
 
 function enqueueScan(task) {
   const job = scanQueue.then(task);
@@ -64,6 +67,45 @@ function decimalFromPixels(canvas, digits) {
   });
   const dot = positions.find(index => index >= 1 && positions.filter(position => position === index).length >= 2);
   return dot === undefined || digits.length - dot > 2 ? null : Number(digits.slice(0, dot) + '.' + digits.slice(dot));
+}
+
+function overviewInput(bitmap, file) {
+  function crop(box, scale) {
+    const canvas = document.createElement('canvas');
+    canvas.width = box.width * scale;
+    canvas.height = box.height * scale;
+    const context = canvas.getContext('2d');
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+  function preprocess(box, variant) {
+    const scale = box.height < 54 ? 3 : 2;
+    if (box.width * box.height * scale * scale > 2500000) throw new Error('Vùng quá lớn. Hãy khoanh riêng ô cần đọc.');
+    const canvas = crop(box, scale);
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    let pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    const angle = estimateSkew(grayscale(pixels.data), canvas.width, canvas.height);
+    if (angle) {
+      const copy = crop(box, scale), x = canvas.width / 2, y = canvas.height / 2;
+      context.fillStyle = 'white';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.translate(x, y);
+      context.rotate(-angle * Math.PI / 180);
+      context.drawImage(copy, -x, -y);
+      context.resetTransform();
+      pixels = context.getImageData(0, 0, canvas.width, canvas.height);
+    }
+    const filtered = filterGray(grayscale(pixels.data), canvas.width, canvas.height, variant);
+    for (let i = 0; i < filtered.length; i++) {
+      pixels.data[i * 4] = pixels.data[i * 4 + 1] = pixels.data[i * 4 + 2] = filtered[i];
+    }
+    context.putImageData(pixels, 0, 0);
+    return canvas;
+  }
+  return { image: file, width: bitmap.width, height: bitmap.height, crop, preprocess,
+    refineCrop: (box, native) => nameCrop(bitmap, box, native),
+    inspectDecimal: (box, digits) => decimalFromPixels(crop(box, 1), digits) };
 }
 
 function worker() {
@@ -156,26 +198,33 @@ async function scanRevenue(file, mode) {
 
 const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 globalThis.BIWeb = {
-  scanOverview(file) { return enqueueScan(async () => {
+  scanOverview(file, settings) { return enqueueScan(async () => {
+    if (file.size > 12 * 1024 * 1024) throw new Error('Ảnh vượt quá 12 MB.');
+    const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+    const key = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') + JSON.stringify(safeThresholds(settings));
+    const cached = imageCache.get(key);
+    if (cached) return structuredClone(cached);
     const bitmap = await createImageBitmap(file);
     try {
       const ocr = await worker();
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-      const crop = (box, scale) => {
-        const canvas = document.createElement('canvas');
-        canvas.width = box.width * scale;
-        canvas.height = box.height * scale;
-        const context = canvas.getContext('2d');
-        context.imageSmoothingQuality = 'high';
-        context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
-        return canvas;
-      };
-      return await readOverviewImage(ocr, { image: file, width: bitmap.width, height: bitmap.height,
-        refineCrop: (box, native) => nameCrop(bitmap, box, native), crop,
-        inspectDecimal: (box, digits) => decimalFromPixels(crop(box, 1), digits),
-      });
+      const result = await runOverviewPipeline(ocr, overviewInput(bitmap, file), settings);
+      if (imageCache.size >= 34) imageCache.delete(imageCache.keys().next().value);
+      imageCache.set(key, result);
+      return structuredClone(result);
     } finally { bitmap.close(); }
   }); },
+  retryCell(file, cell, variant) { return enqueueScan(async () => {
+    const bitmap = await createImageBitmap(file);
+    try { return await rereadCell(await worker(), overviewInput(bitmap, file), cell, variant); }
+    finally { bitmap.close(); }
+  }); },
+  async cellImage(file, box) {
+    const bitmap = await createImageBitmap(file);
+    try { return overviewInput(bitmap, file).crop(box, 1).toDataURL('image/png'); }
+    finally { bitmap.close(); }
+  },
+  parseCell: parseObserved,
   scan(files) { return enqueueScan(() => scan(files)); },
   scanRevenue(file, mode) { return enqueueScan(() => scanRevenue(file, mode)); },
   async exportDashboard(input) { return new Blob([await createDashboardWorkbook(input)], { type: excelMime }); },

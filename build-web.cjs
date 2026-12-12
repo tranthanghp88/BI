@@ -22,7 +22,7 @@ async function build() {
   const html = await readFile('public/index.html', 'utf8');
   await writeFile('dist/index.html', html
     .replace('<script src="/app.js"', `<script src="/web.js?v=${ocrVersion}" defer></script>\n  <script src="/app.js"`)
-    .replace('</head>', '<link rel="stylesheet" href="/desktop-report.css">\n  <script src="/desktop-report.js" defer></script>\n</head>'));
+    .replace('</head>', `<link rel="stylesheet" href="/desktop-report.css">\n  <script src="/ocr-review.js?v=${ocrVersion}" defer></script>\n  <script src="/desktop-report.js?v=${ocrVersion}" defer></script>\n</head>`));
 }
 
 build().catch(error => { console.error(error); process.exitCode = 1; });

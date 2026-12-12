@@ -17,6 +17,17 @@
   const list = document.createElement('details');
   list.innerHTML = '<summary id="fileList" class="file-list">Chưa chọn ảnh</summary><ul id="scanFiles"></ul>';
   $('fileList').replaceWith(list);
+  const ocrSettings = document.createElement('details');
+  ocrSettings.innerHTML = '<summary>Cài đặt OCR</summary><form class="ocr-settings">' +
+    '<label>Tin cậy để chấp nhận (%) <input type="number" name="accept" min="0" max="100" required></label> ' +
+    '<label>Quét lại dưới (%) <input type="number" name="retry" min="0" max="100" required></label> ' +
+    '<button type="submit">Lưu ngưỡng</button><output aria-live="polite"></output></form>';
+  const ocrForm = ocrSettings.querySelector('form');
+  const thresholds = BIOcrReview.settings();
+  ocrForm.elements.accept.value = thresholds.accept;
+  ocrForm.elements.retry.value = thresholds.retry;
+  ocrForm.addEventListener('submit', BIOcrReview.configure);
+  scanCard.append(ocrSettings);
   scanCard.append($('saveHistoryStatus'));
   $('workspace').hidden = true;
   $('workspace').style.display = 'none';
@@ -251,13 +262,13 @@
     }
     if (result.detail) {
       const { categories, employees, records } = result.detail;
-      for (const employee of employees.filter(person => /^\d{4,7}$/.test(person.id))) {
+      for (const employee of employees.filter(person => /^[a-z0-9][a-z0-9_-]{2,19}$/i.test(person.id))) {
         if (!snapshot.people.some(person => person.id === employee.id)) {
           merge({ kind: 'people', rows: [{ id: employee.id, name: employee.name }] }, snapshot);
         }
       }
       for (const record of records) {
-        if (!/^\d{4,7}$/.test(record.employeeId)) continue;
+        if (!/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(record.employeeId)) continue;
         const category = categories.find(item => item.id === record.categoryId);
         if (!category) continue;
         const row = { id: record.employeeId, name: category.label, basis: result.kind === 'categories' ? 'daily' : 'monthly',
@@ -325,7 +336,7 @@
     $('scanBtn').disabled = $('imageInput').disabled = true;
     renderFileList();
     const batch = [...files];
-    const current = capture();
+    const staged = [];
     const failures = [];
     const warnings = [];
     let read = 0;
@@ -333,27 +344,40 @@
       for (const [index, file] of batch.entries()) {
         setStatus(`Đang đọc ảnh ${index + 1}/${batch.length}…`);
         try {
-          const result = globalThis.BIWeb ? await BIWeb.scanOverview(file)
-            : await (await postReport('/api/scan-revenue', { mode: 'overview', image: await fileToDataUrl(file) })).json();
-          merge(result, current);
+          const settings = BIOcrReview.settings();
+          const result = globalThis.BIWeb ? await BIWeb.scanOverview(file, settings)
+            : await (await postReport('/api/scan-revenue', { mode: 'overview', image: await fileToDataUrl(file), settings })).json();
+          staged.push({ file, result });
           if (result.warning) warnings.push(`${file.name}: ${result.warning}`);
           read++;
-        } catch (error) { failures.push(`${file.name}: ${error.message}`); }
+        } catch (error) {
+          failures.push(`${file.name}: ${error.message}`);
+          if (error.message === 'Chưa nhận diện được mẫu ảnh nguồn.') {
+            const result = await BIOcrReview.manualEmployee(file).catch(() => null);
+            if (result) staged.push({ file, result });
+          }
+        }
       }
-      if (read) {
-        restore(current);
-        hasOverview = true;
-        cloudOverview = false;
+      if (staged.length) {
+        BIOcrReview.open(staged, results => {
+          if (!results.length) return;
+          const current = capture();
+          for (const result of results) merge(result, current);
+          restore(current);
+          hasOverview = true;
+          cloudOverview = false;
+          setStatus(`Đã nhập dữ liệu đã duyệt từ ${results.length} ảnh.`);
+          document.dispatchEvent(new Event('bi:scan-complete'));
+        }, capture().people);
       }
       const issues = [...failures, ...warnings];
-      setStatus(`Đã đọc ${read}/${batch.length} ảnh. ${issues.length ? issues.join(' · ') : 'Kiểm tra số liệu trước khi xuất.'}`, Boolean(issues.length));
+      setStatus(`Đã đọc ${read}/${batch.length} ảnh. ${issues.length ? issues.join(' · ') : 'Duyệt kết quả để nhập dữ liệu.'}`, Boolean(issues.length));
     } finally {
       scanning = false;
       $('scanBtn').disabled = !files.length;
       $('imageInput').disabled = false;
       renderFileList();
     }
-    if (read) document.dispatchEvent(new Event('bi:scan-complete'));
   });
   const section = (title, headers, rows, percentages = []) => ({ title, headers, rows, percentages });
   const divide = (n, d) => Number.isFinite(n) && d > 0 ? n / d : null;
