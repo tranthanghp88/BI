@@ -97,6 +97,74 @@ function recordIssues(record, category) {
   return issues;
 }
 
+function parseExportedCompetition(lines, width) {
+  const title = lines.find(line => line.top < width * 0.065 &&
+    /^bc thi dua\b/.test(normalizedName(line.text)));
+  const heading = title && lines.find(line => line.right < width * 0.35 &&
+    line.top > title.top && line.top < width * 0.15 && /^(?:c?huong|chuong) trinh$/.test(normalizedName(line.text)));
+  if (!heading || !lines.some(line => Math.abs(line.top - heading.top) < width * 0.014 &&
+    line.left > width * 0.60 && /du kien hoan thanh/.test(normalizedName(line.text))) ||
+    !lines.some(line => Math.abs(line.top - heading.top) < width * 0.014 && /^target$/i.test(line.text))) return null;
+  const date = lines.find(line => line.top < heading.top && /\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/.test(line.text));
+  const metadata = { period: title.text.match(/Tháng\s+\d{1,2}\/\d{4}/i)?.[0] || '',
+    capturedAt: date?.text.match(/\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/)?.[0] || '', shop: '' };
+  const categories = [], employees = new Map(), records = [], repairs = [];
+  let current;
+  function metrics(anchor, destination, shop = false) {
+    for (const [key, from, to, parse] of [
+      ['actual', 0.35, 0.454, parseNumber], ['target', 0.47, 0.575, parseNumber],
+      ['projected', 0.81, 0.876, parsePercent],
+    ]) {
+      const line = lines.find(line => line.left >= width * from && line.right <= width * to &&
+        Math.abs(line.top - anchor.top) <= width * 0.010 && parse(line.text) !== null);
+      const field = shop ? 'shop' + key[0].toUpperCase() + key.slice(1) : key;
+      destination[field] = line ? parse(line.text) : null;
+      if (key !== 'projected' && (!line || /^\d{3,}$/.test(line.text))) {
+        repairs.push({ destination, field, raw: line?.text, left: Math.round(width * from),
+          right: Math.round(width * to), top: line?.top ?? anchor.top, quantity: current.unit === 'quantity' });
+      }
+      if (key === 'projected' && !destination.employeeId && line) {
+        repairs.push({ destination, field, raw: line.text, left: Math.round(width * 0.80),
+          right: Math.round(width * 0.88), top: line.top, percent: true });
+      }
+    }
+  }
+  for (const line of lines) {
+    if (line.top <= heading.top + width * 0.022 || line.left >= width * 0.18) continue;
+    const label = line.text.replace(/^[^\p{L}\p{N}]+/u, '');
+    if (/^T\d{1,2}\s*[-–]/i.test(label)) {
+      let name = cleanMobileHeading(label.replace(/^T\d{1,2}\s*[-–]\s*/i, '')
+        .replace(/\s+(?:57|ot|or)$/i, ''));
+      const key = normalizedName(name).replace(/[^a-z0-9]/g, '');
+      const canonical = { vaytienmatmathe: 'Vay tiền mặt & Mở thẻ', vaytienmatmath: 'Vay tiền mặt & Mở thẻ', trachamhomecredit: 'Trả chậm Home Credit',
+        simvas: 'SIM + VAS', baohiemtong: 'Bảo hiểm tổng', baohiemncc: 'Bảo hiểm NCC' };
+      if (key.startsWith('trachamkhongtinhhc')) name = 'Trả chậm (Không tính HC) & Ví trả sau';
+      else name = canonical[key] || name;
+      if (!name) continue;
+      current = { id: name.toLocaleLowerCase('vi'), label: name, hasDetails: false };
+      if (/\bSL\b/i.test(label)) current.unit = 'quantity';
+      categories.push(current);
+      metrics(line, current);
+      continue;
+    }
+    if (!current) continue;
+    if (/^[\p{L}\d]+_[\p{L}\d]+_/u.test(label)) {
+      metadata.shop ||= label;
+      metrics(line, current, true);
+      continue;
+    }
+    const employee = label.match(/^(\d{4,7})\s*[-–]\s*(\p{L}.{2,})$/u);
+    if (!employee) continue;
+    const [, id, name] = employee;
+    if (!employees.has(id)) employees.set(id, { id, name });
+    const record = { categoryId: current.id, employeeId: id, sourceTop: line.top, issues: [] };
+    metrics(line, record);
+    current.hasDetails = true;
+    records.push(record);
+  }
+  return categories.length ? { metadata, categories, employees: [...employees.values()], records, repairs } : null;
+}
+
 function parseMobileTable(lines, width) {
   const header = lines.find(line => line.left < width * 0.35 && /\bchuong trinh\b/.test(normalizedName(line.text)));
   if (!header || !lines.some(line => /^id\s*[:：]?\s*\d*$/i.test(line.text) ||
@@ -351,4 +419,4 @@ function mergeScans(scans) {
   return result;
 }
 
-module.exports = { linesFromTsv, parseScreenshot, mergeScans, cleanCategory, cleanMobileHeading, parseNumber, parsePercent, recordIssues, refineMobileNames };
+module.exports = { linesFromTsv, parseScreenshot, parseExportedCompetition, mergeScans, cleanCategory, cleanMobileHeading, parseNumber, parsePercent, recordIssues, refineMobileNames };

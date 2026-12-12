@@ -1,4 +1,4 @@
-const { linesFromTsv, parseScreenshot, parseNumber, parsePercent, refineMobileNames } = require('./parser');
+const { linesFromTsv, parseScreenshot, parseExportedCompetition, parseNumber, parsePercent, recordIssues, refineMobileNames } = require('./parser');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
 
 const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
@@ -124,6 +124,41 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
   const result = await ocr.recognize(image, {}, { tsv: true, text: true });
   const lines = linesFromTsv(result.data.tsv);
   const text = normalize(result.data.text);
+  const exported = parseExportedCompetition(lines, width);
+  if (exported) {
+    const { repairs, ...detail } = exported;
+    for (const { destination, field, raw, left, right, top, quantity, percent } of repairs) {
+      if (quantity && raw) continue;
+      const boxTop = Math.max(0, Math.round(top - width * 0.004));
+      const box = { left, top: boxTop, width: right - left, height: Math.min(height - boxTop, Math.round(width * 0.020)) };
+      const { data } = await ocr.recognize(await crop(box, 4), {
+        tessedit_pageseg_mode: '7', tessedit_char_whitelist: percent ? '0123456789.,%' : '0123456789.,',
+      });
+      const value = data.text.trim();
+      if (percent) {
+        const rate = parsePercent(value);
+        if (rate !== null) destination[field] = rate;
+        continue;
+      }
+      const amount = /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(value) ? parseNumber(value) : null;
+      if (amount !== null) destination[field] = amount;
+      else if (quantity) destination[field] ??= parseNumber(value);
+      else destination[field] = value === raw ? Number(raw) / 100 : null;
+    }
+    const categories = new Map(detail.categories.map(category => [category.id, category]));
+    for (const record of detail.records) {
+      record.issues = recordIssues(record, categories.get(record.categoryId));
+    }
+    for (const category of detail.categories) {
+      if (category.actual === 0 && category.target > 0) category.projected = 0;
+    }
+    const review = detail.records.filter(record => record.issues.some(issue => issue !== 'Thiếu target' || record.projected !== null));
+    const names = new Map(detail.employees.map(employee => [employee.id, employee.name]));
+    const examples = review.slice(0, 3).map(record =>
+      `${names.get(record.employeeId)} / ${categories.get(record.categoryId)?.label}`);
+    const more = review.length > examples.length ? ` và ${review.length - examples.length} dòng khác` : '';
+    return { kind: 'detail', detail, warning: review.length ? `Cần kiểm tra ${examples.join('; ')}${more}` : '' };
+  }
   if (text.includes('so luot bill ban hang') && text.includes('nang suat')) {
     let identity = profileIdentity(lines, width);
     if (!identity) {

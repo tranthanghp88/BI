@@ -1,6 +1,28 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRevenueCards, parseRealtimeCards } = require('../src/revenue-ocr');
+const { parseExportedCompetition } = require('../src/parser');
+
+test('recognizes the exported competition grid with OCR damage and ignores the inner progress label', () => {
+  const lines = [
+    [16, 275, 18, 'BC Thi đua - Tháng 12/2026 - Lily kế'],
+    [16, 350, 36, 'Báo cáo lưới - 1 chương trình'],
+    [123, 225, 80, 'HƯƠNG TRÌNH'],
+    [489, 541, 83, 'TARGET'],
+    [644, 806, 80, '% DỰ KIẾN HOÀN THÀNH'],
+    [26, 180, 118, '− T12 - Bảo hiểm tổng'],
+    [420, 445, 120, '10.00'], [533, 566, 120, '50.00'], [827, 866, 120, '55%'],
+    [81, 216, 155, '12345 - Nguyễn Văn An'],
+    [420, 445, 157, '5.00'], [533, 566, 157, '10.00'],
+    [609, 643, 151, '50%'], [827, 866, 157, '137.5%'],
+  ].map(([left, right, top, text]) => ({ left, right, top, text }));
+  const result = parseExportedCompetition(lines, 993);
+  assert.equal(result.categories[0].label, 'Bảo hiểm tổng');
+  assert.equal(result.records[0].employeeId, '12345');
+  assert.equal(result.records[0].projected, 137.5);
+  assert.equal(result.records[0].actual, 5);
+  assert.equal(result.records[0].target, 10);
+});
 
 test('reads both revenue columns, distinguishes forecast percent, and preserves blanks', () => {
   const left = 'Toàn công ty\nQuỹthờigian:6/31ngày\nDT quy đổi\n1,006\nDT dự kiến\n4,600\nTTvsTB3 thóng\n-4.8%';
