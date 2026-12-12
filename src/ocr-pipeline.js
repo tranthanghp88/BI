@@ -157,9 +157,36 @@ async function runOverviewPipeline(ocr, input, settings) {
   const cells = audit(result, lines, input.width, input.height, thresholds);
   const candidates = cells.filter(cell => cell.box && ['number','percent'].includes(cell.type) &&
     (cell.value === null || cell.error || (cell.confidence !== null && cell.confidence < thresholds.retry)));
-  for (const cell of candidates.slice(0, 10)) {
+  const exported = result.layout === 'exported-cumulative';
+  const readVisualDecimal = async (cell, reading) => {
+    if (!exported || cell.type !== 'number' || !input.inspectDecimal || !/^\d{3,}$/.test(reading?.raw || '')) return reading;
+    const value = await input.inspectDecimal(cell.box, reading.raw);
+    return Number.isFinite(value) ? { ...reading, value, visualDecimal: true } : reading;
+  };
+  for (const cell of candidates.slice(0, 14)) {
     cell.retry = await rereadCell(ocr, input, cell, 'contrast').catch(() => null);
+    cell.retry = await readVisualDecimal(cell, cell.retry);
     if (cell.retry?.value != null && cell.retry.value !== cell.value) {
+      if (exported) {
+        for (const variant of ['gray', 'adaptive']) {
+          const reread = await rereadCell(ocr, input, cell, variant).catch(() => null);
+          const confirmation = await readVisualDecimal(cell, reread);
+          const decimalObserved = cell.type === 'percent' || cell.retry.visualDecimal ||
+            /\.\d{2}$/.test(cell.retry.raw);
+          if (!decimalObserved || confirmation?.value !== cell.retry.value) continue;
+          if (cell.type === 'number' && !confirmation.visualDecimal && !/\.\d{2}$/.test(confirmation.raw)) continue;
+          if (Math.max(cell.retry.confidence ?? 0, confirmation.confidence ?? 0) < thresholds.retry) continue;
+          const target = cell.path.slice(0, -1).reduce((object, key) => object[key], result);
+          target[cell.key] = cell.retry.value;
+          cell.value = cell.retry.value;
+          cell.valid = true;
+          cell.raw = cell.retry.raw;
+          cell.confidence = cell.retry.confidence;
+          cell.status = classify(cell, thresholds);
+          break;
+        }
+        if (cell.retry.value === cell.value) continue;
+      }
       cell.conflict = true;
       cell.status = cell.value === null ? 'error' : 'review';
     }
