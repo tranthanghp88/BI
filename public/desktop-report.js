@@ -28,6 +28,18 @@
   ocrForm.elements.retry.value = thresholds.retry;
   ocrForm.addEventListener('submit', BIOcrReview.configure);
   scanCard.append(ocrSettings);
+  const diagnostics = document.createElement('button');
+  diagnostics.type = 'button';
+  diagnostics.className = 'link-button';
+  diagnostics.textContent = 'Tải log OCR';
+  diagnostics.hidden = true;
+  scanCard.append(diagnostics);
+  const reviewLastScan = document.createElement('button');
+  reviewLastScan.type = 'button';
+  reviewLastScan.className = 'link-button';
+  reviewLastScan.textContent = 'Đối chiếu với ảnh gốc';
+  reviewLastScan.hidden = true;
+  ocrSettings.append(reviewLastScan);
   scanCard.append($('saveHistoryStatus'));
   $('workspace').hidden = true;
   $('workspace').style.display = 'none';
@@ -330,6 +342,14 @@
   });
 
   $('scanBtn').removeEventListener('click', scan);
+  function applyScannedResults(results) {
+    if (!results.length) return;
+    const current = capture();
+    for (const result of results) merge(result, current);
+    restore(current);
+    hasOverview = true;
+    cloudOverview = false;
+  }
   $('scanBtn').addEventListener('click', async () => {
     if (!files.length || scanning) return;
     scanning = true;
@@ -340,6 +360,8 @@
     const failures = [];
     const warnings = [];
     let read = 0;
+    diagnostics.hidden = true;
+    reviewLastScan.hidden = true;
     try {
       for (const [index, file] of batch.entries()) {
         setStatus(`Đang đọc ảnh ${index + 1}/${batch.length}…`);
@@ -347,31 +369,31 @@
           const settings = BIOcrReview.settings();
           const result = globalThis.BIWeb ? await BIWeb.scanOverview(file, settings)
             : await (await postReport('/api/scan-revenue', { mode: 'overview', image: await fileToDataUrl(file), settings })).json();
-          staged.push({ file, result });
+          staged.push({ file, result, index: index + 1 });
           if (result.warning) warnings.push(`${file.name}: ${result.warning}`);
           read++;
         } catch (error) {
           failures.push(`${file.name}: ${error.message}`);
           if (error.message === 'Chưa nhận diện được mẫu ảnh nguồn.') {
             const result = await BIOcrReview.manualEmployee(file).catch(() => null);
-            if (result) staged.push({ file, result });
+            if (result) staged.push({ file, result, index: index + 1 });
           }
         }
       }
-      if (staged.length) {
-        BIOcrReview.open(staged, results => {
-          if (!results.length) return;
-          const current = capture();
-          for (const result of results) merge(result, current);
-          restore(current);
-          hasOverview = true;
-          cloudOverview = false;
-          setStatus(`Đã nhập dữ liệu đã duyệt từ ${results.length} ảnh.`);
-          document.dispatchEvent(new Event('bi:scan-complete'));
-        }, capture().people);
-      }
+      const imported = BIOcrReview.importAutomatically(staged);
+      applyScannedResults(imported.results);
+      diagnostics.onclick = () => BIOcrReview.downloadDiagnostics(imported.batch, { selected: batch.length, read });
+      diagnostics.hidden = false;
+      reviewLastScan.onclick = () => BIOcrReview.open(staged, results => {
+        applyScannedResults(results);
+        if (results.length) document.dispatchEvent(new Event('bi:scan-complete'));
+      }, capture().people, { selected: batch.length, read });
+      reviewLastScan.hidden = staged.length === 0;
+      const conflicting = imported.batch.reduce((count, item) => count + item.cells.filter(cell => cell.conflict).length, 0);
       const issues = [...failures, ...warnings];
-      setStatus(`Đã đọc ${read}/${batch.length} ảnh. ${issues.length ? issues.join(' · ') : 'Duyệt kết quả để nhập dữ liệu.'}`, Boolean(issues.length));
+      if (conflicting) issues.push(`${conflicting} ô mâu thuẫn cần sửa trong bảng`);
+      setStatus(`Đã đọc ${read}/${batch.length} ảnh.${imported.results.length ? ' Đã điền số liệu vào bảng.' : ''}${issues.length ? ' ' + issues.join(' · ') : ''}`, Boolean(issues.length));
+      if (imported.results.length) document.dispatchEvent(new Event('bi:scan-complete'));
     } finally {
       scanning = false;
       $('scanBtn').disabled = !files.length;

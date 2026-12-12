@@ -18,7 +18,9 @@ async function build() {
     await copyFile(`node_modules/@tesseract.js-data/${language}/4.0.0/${language}.traineddata.gz`, `dist/ocr/${language}.traineddata.gz`);
   }
   await esbuild.build({ entryPoints: ['src/web-entry.js'], bundle: true, platform: 'browser', minify: true, outfile: 'dist/web.js' });
-  const ocrVersion = createHash('sha256').update(await readFile('dist/web.js')).digest('hex').slice(0, 12);
+  const versionHash = createHash('sha256');
+  for (const file of ['web.js', 'ocr-review.js', 'desktop-report.js']) versionHash.update(await readFile(`dist/${file}`));
+  const ocrVersion = versionHash.digest('hex').slice(0, 12);
   const html = await readFile('public/index.html', 'utf8');
   await writeFile('dist/index.html', html
     .replace('<script src="/app.js"', `<script src="/web.js?v=${ocrVersion}" defer></script>\n  <script src="/app.js"`)

@@ -94,6 +94,58 @@
     return output;
   }
 
+  function importAutomatically(entries) {
+    const grouped = new Map();
+    const batch = entries.map(({ file, result, index }) => ({
+      file, result, index, cells: (result.review?.cells || []).map(cell => ({
+        ...cell, checked: cell.valid && cell.value != null && cell.status !== 'error' && !cell.conflict,
+      })),
+    }));
+    for (const { result, cells } of batch) for (const cell of cells) {
+      if (!cell.checked || !['number','percent'].includes(cell.type)) continue;
+      const key = [result.kind, cell.group || cell.row.normalize('NFD').replace(/\p{M}/gu, ''), cell.key].join('|');
+      if (!grouped.has(key)) grouped.set(key, []);
+      grouped.get(key).push(cell);
+    }
+    for (const cells of grouped.values()) {
+      if (new Set(cells.map(cell => cell.value)).size < 2) continue;
+      for (const cell of cells) Object.assign(cell, { checked: false, conflict: true });
+    }
+    return { batch, results: applyReviewed(batch) };
+  }
+
+  function downloadDiagnostics(batch, scanInfo, apiCalls = 0) {
+    const report = {
+      version: 1, createdAt: new Date().toISOString(), imagesSelected: scanInfo.selected ?? batch.length,
+      imagesRead: scanInfo.read ?? batch.length, apiCalls,
+      images: batch.map(({ result, cells, index }, position) => {
+        const fields = {};
+        for (const cell of cells) {
+          const item = fields[cell.key] ||= { total: 0, noValue: 0, recognizedPending: 0, checked: 0,
+            noConfidence: 0, noRegion: 0, mismatch: 0, validationError: 0, retryHasValue: 0 };
+          item.total++;
+          if (cell.value == null) item.noValue++;
+          else if (!cell.checked) item.recognizedPending++;
+          if (cell.checked) item.checked++;
+          if (cell.confidence == null) item.noConfidence++;
+          if (!cell.box) item.noRegion++;
+          if (cell.conflict) item.mismatch++;
+          if (cell.error) item.validationError++;
+          if (cell.candidate?.value != null || cell.retry?.value != null) item.retryHasValue++;
+        }
+        return { imageNumber: index ?? position + 1, template: result.review?.template,
+          width: result.review?.width, height: result.review?.height,
+          elapsedMs: result.review?.ms, thresholds: result.review?.thresholds, fields };
+      }),
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(report, null, 2)], { type:'application/json' }));
+    const link = h('a');
+    link.href = url;
+    link.download = 'bi-ocr-log.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+
   function editedConflicts(batch) {
     for (const entry of batch) {
       const records = new Map();
@@ -120,8 +172,8 @@
     return false;
   }
 
-  function open(entries, onImport, roster = []) {
-    const batch = entries.map(({ file, result }) => ({ file, result, cells: (result.review?.cells || []).map(cell => ({
+  function open(entries, onImport, roster = [], scanInfo = {}) {
+    const batch = entries.map(({ file, result, index }) => ({ file, result, index, cells: (result.review?.cells || []).map(cell => ({
       ...cell, checked: cell.status === 'ok', candidate: cell.retry || null,
     })) }));
     const all = batch.flatMap(entry => entry.cells.map(cell => ({ entry, cell })));
@@ -171,6 +223,7 @@
     dialog.className = 'ocr-review-dialog';
     dialog.innerHTML = '<header><h2>Kiểm tra kết quả OCR</h2><button type="button" data-close>Hủy lượt nhập</button></header>' +
       '<p data-count aria-live="polite"></p><div class="ocr-review-tools"><label>Hiển thị <select data-filter><option value="issues">Cần kiểm tra</option><option value="all">Tất cả</option><option value="ok">Đạt</option></select></label> ' +
+      '<button type="button" data-diagnostics>Tải log OCR</button> ' +
       '<button type="button" data-retry-all>Quét lại các ô lỗi có vùng ảnh</button> <button type="button" data-approve>Duyệt các ô hợp lệ đang xem</button></div>' +
       '<div class="ocr-review-grid"><div class="table-scroll"><table><thead><tr><th>Dữ liệu nguồn</th><th>Giá trị</th><th>Tin cậy</th><th>Duyệt</th></tr></thead><tbody></tbody></table></div>' +
       '<aside><h3>Đối chiếu ảnh gốc</h3><p data-active>Chọn một ô trong bảng.</p><div class="ocr-region"><img data-original alt="Ảnh báo cáo gốc"><span data-outline></span></div>' +
@@ -186,6 +239,7 @@
     const urls = new Map();
     const gemini = new Map();
     let apiCalls = 0;
+    q('[data-diagnostics]').onclick = () => downloadDiagnostics(batch, scanInfo, apiCalls);
     function fileURL(file) {
       if (!urls.has(file)) urls.set(file, URL.createObjectURL(file));
       return urls.get(file);
@@ -198,7 +252,9 @@
         totals[cell.status]++;
         totals.checked += Number(cell.checked);
       }
-      q('[data-count]').textContent = `${totals.ok} đạt · ${totals.review} nghi ngờ · ${totals.error} lỗi · ${totals.checked} đã duyệt`;
+      const noValue = all.filter(({ cell }) => cell.value == null).length;
+      const pending = all.filter(({ cell }) => cell.value != null && !cell.checked).length;
+      q('[data-count]').textContent = `${totals.ok} đạt · ${totals.review} nghi ngờ · ${totals.error} lỗi · ${totals.checked} đã duyệt · ${noValue} ô trống · ${pending} ô có giá trị chưa duyệt`;
       q('[data-import]').disabled = busy || totals.checked === 0;
     };
     function render() {
@@ -453,5 +509,5 @@
     dialog.showModal();
   }
 
-  globalThis.BIOcrReview = { open, settings, configure, manualEmployee };
+  globalThis.BIOcrReview = { open, settings, configure, manualEmployee, importAutomatically, downloadDiagnostics };
 })();

@@ -30,8 +30,8 @@ Nhập **Tên siêu thị** và **Ngày đổ báo cáo** theo dạng `dd/mm/yyy
 
 ### Duyệt OCR trong Báo cáo tổng quan
 
-- Quét ảnh, mở bảng **Kiểm tra kết quả OCR**, rồi chọn **Nhập ô đã duyệt**. Xanh là ô đủ tin cậy, vàng cần đối chiếu, đỏ là ô thiếu hoặc có lỗi kiểm tra. Ô để trống được giữ trống. Số 0 phải xuất hiện trong nguồn hoặc được nhập rõ ràng.
-- Bấm tên trường để thấy vùng ảnh nguồn. Có thể sửa trực tiếp, chọn **Khoanh vùng**, quét lại ô hoặc quét lại các ô lỗi có vùng đã xác định. Chọn kết quả đọc lại rồi tích **Duyệt**. Duyệt mã và tên trước khi nhập số liệu của nhân viên đó.
+- Sau khi quét, app điền dữ liệu đọc được thẳng vào bảng. Những ô còn lỗi hoặc có kết quả mâu thuẫn được để trống nếu chưa có dữ liệu từ lượt trước. Bạn có thể sửa trực tiếp trong bảng.
+- Nút **Tải log OCR** xuất thống kê theo ảnh và cột trên thiết bị. File log không chứa ảnh, tên nhân viên hay giá trị doanh thu. Khi cần xem ảnh gốc của một ô, mở **Cài đặt OCR** và chọn **Đối chiếu với ảnh gốc**.
 - Ngưỡng mặc định là 95% để chấp nhận và dưới 85% để thử lại cục bộ. Có thể đổi trong **Cài đặt OCR** cho lượt tiếp theo. Ô không có confidence từ engine hiển thị dấu gạch ngang. Công thức Thực hiện/Target dùng để đối chiếu cột hoàn thành thực tế khi có đủ dữ liệu. Cột dự kiến lấy từ ảnh nguồn.
 - Khi lưu vùng tùy chỉnh, trình duyệt chỉ lưu tọa độ theo mẫu, vị trí dòng và trường. Dùng lại vùng khi ảnh có cùng bố cục. Kiểm tra vị trí trước khi quét. Cache OCR theo hash ảnh và ngưỡng chỉ tồn tại trong phiên app.
 
