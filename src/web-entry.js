@@ -33,6 +33,39 @@ function nameCrop(bitmap, box, nativeSize) {
   return canvas;
 }
 
+function decimalFromPixels(canvas, digits) {
+  const { width, height } = canvas;
+  const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
+  const positions = [175, 185, 195].map(threshold => {
+    const runs = [];
+    for (let x = 0; x < width; x++) {
+      let top = height, bottom = -1;
+      for (let y = 0; y < height; y++) {
+        const i = (y * width + x) * 4;
+        if (data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722 >= threshold) continue;
+        top = Math.min(top, y);
+        bottom = y;
+      }
+      if (bottom < 0) continue;
+      const last = runs.at(-1);
+      if (last?.right === x - 1) {
+        last.right = x;
+        last.top = Math.min(last.top, top);
+        last.bottom = Math.max(last.bottom, bottom);
+      } else runs.push({ left: x, right: x, top, bottom });
+    }
+    if (runs.length !== digits.length + 1) return -1;
+    const cap = Math.min(...runs.map(run => run.top));
+    const baseline = Math.max(...runs.map(run => run.bottom));
+    if (baseline - cap < 5) return -1;
+    const isDot = run => run.right - run.left <= 1 && run.bottom - run.top <= 2 && run.top >= baseline - 2;
+    const index = runs.findIndex(isDot);
+    return index >= 1 && index < digits.length && runs.filter(isDot).length === 1 ? index : -1;
+  });
+  const dot = positions.find(index => index >= 1 && positions.filter(position => position === index).length >= 2);
+  return dot === undefined || digits.length - dot > 2 ? null : Number(digits.slice(0, dot) + '.' + digits.slice(dot));
+}
+
 function worker() {
   workerPromise ||= createWorker(['vie', 'eng'], 1, {
     workerPath: '/ocr/worker.min.js',
@@ -128,15 +161,18 @@ globalThis.BIWeb = {
     try {
       const ocr = await worker();
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+      const crop = (box, scale) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = box.width * scale;
+        canvas.height = box.height * scale;
+        const context = canvas.getContext('2d');
+        context.imageSmoothingQuality = 'high';
+        context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+        return canvas;
+      };
       return await readOverviewImage(ocr, { image: file, width: bitmap.width, height: bitmap.height,
-        refineCrop: (box, native) => nameCrop(bitmap, box, native),
-        crop(box, scale) {
-          const canvas = document.createElement('canvas');
-          canvas.width = box.width * scale;
-          canvas.height = box.height * scale;
-          canvas.getContext('2d').drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
-          return canvas;
-        },
+        refineCrop: (box, native) => nameCrop(bitmap, box, native), crop,
+        inspectDecimal: (box, digits) => decimalFromPixels(crop(box, 1), digits),
       });
     } finally { bitmap.close(); }
   }); },

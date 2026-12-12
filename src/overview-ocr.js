@@ -36,7 +36,7 @@ function profileRevenue(text) {
   return value && (/[.,]/.test(value) || value === '0') ? Number(value.replace(',', '.')) : null;
 }
 
-async function profileTarget(lines, width, height, ocr, crop, refineCrop) {
+async function profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal) {
   // Require the MT label and a visible decimal to avoid accepting the adjacent
   // company average or a value whose decimal point was lost during OCR.
   const read = text => {
@@ -64,7 +64,20 @@ async function profileTarget(lines, width, height, ocr, crop, refineCrop) {
   const value = read(data.text);
   if (value !== null || !refineCrop) return value;
   const enhanced = await ocr.recognize(await refineCrop(badge, false), { tessedit_pageseg_mode: '7' });
-  return read(enhanced.data.text);
+  const enhancedValue = read(enhanced.data.text);
+  if (enhancedValue !== null) return enhancedValue;
+  // Isolate the number from the MT label and unit so the recognizer can
+  // preserve a faint decimal separator without interpreting it as prose.
+  const amountBox = { left: Math.round(width * 0.473), top,
+    width: Math.round(width * 0.036), height: badge.height };
+  const number = await ocr.recognize(await refineCrop(amountBox, 'id'), {
+    tessedit_pageseg_mode: '8', tessedit_char_whitelist: '0123456789.,',
+  });
+  const amount = number.data.text.trim();
+  const whole = /\bMT\s*(\d+)\s*tr\b/i.exec(data.text)?.[1] ||
+    /\bMT\s*(\d+)\s*tr\b/i.exec(label?.text || '')?.[1];
+  if (/^\d+[.,]\d{1,2}$/.test(amount) && amount.replace(/[.,]/g, '') === whole) return Number(amount.replace(',', '.'));
+  return whole && amount === whole && inspectDecimal ? inspectDecimal(amountBox, whole) : null;
 }
 
 async function employeeRows(lines, width, ocr, crop) {
@@ -107,7 +120,7 @@ async function employeeRows(lines, width, ocr, crop) {
   return rows;
 }
 
-async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }) {
+async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal }) {
   const result = await ocr.recognize(image, {}, { tsv: true, text: true });
   const lines = linesFromTsv(result.data.tsv);
   const text = normalize(result.data.text);
@@ -136,7 +149,7 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }
       const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
       employee[key] = parse(data.text);
     }
-    employee.target = await profileTarget(lines, width, height, ocr, crop, refineCrop);
+    employee.target = await profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal);
     const missing = Object.entries({ revenue: 'doanh thu QĐ', projected: '% dự kiến', target: 'target cá nhân',
       bill: 'lượt bill', attachment: '% bán kèm' }).filter(([key]) => employee[key] == null).map(([, label]) => label);
     return { kind: 'people', rows: [employee], profile: true,
