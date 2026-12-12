@@ -36,6 +36,37 @@ function profileRevenue(text) {
   return value && (/[.,]/.test(value) || value === '0') ? Number(value.replace(',', '.')) : null;
 }
 
+async function profileTarget(lines, width, height, ocr, crop, refineCrop) {
+  // Require the MT label and a visible decimal to avoid accepting the adjacent
+  // company average or a value whose decimal point was lost during OCR.
+  const read = text => {
+    const match = text.match(/\bMT\s*(\d+[.,]\d{1,2}|0)\s*tr\b/i);
+    return match ? Number(match[1].replace(',', '.')) : null;
+  };
+  const label = lines.find(line => /^MT\s*\d/i.test(line.text) && line.left > width * 0.42 &&
+    line.left < width * 0.57 && line.top > width * 0.36 && line.top < width * 0.50) ||
+    lines.find(line => /\d/.test(line.text) && line.left > width * 0.44 && line.left < width * 0.51 &&
+      line.top > width * 0.42 && line.top < width * 0.455);
+  if (label) {
+    const left = Math.max(0, label.left - 6);
+    const top = Math.max(0, label.top - 6);
+    const box = { left, top, width: Math.min(width - left, label.right - left + 12),
+      height: Math.min(height - top, Math.round(width * 0.027)) };
+    const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
+    const value = read(data.text) ?? read(label.text);
+    if (value !== null) return value;
+  }
+  const top = Math.round(width * 0.428);
+  if (top >= height) return null;
+  const badge = { left: Math.round(width * 0.45), top, width: Math.round(width * 0.075),
+    height: Math.min(height - top, Math.round(width * 0.027)) };
+  const { data } = await ocr.recognize(await crop(badge, 3), { tessedit_pageseg_mode: '7' });
+  const value = read(data.text);
+  if (value !== null || !refineCrop) return value;
+  const enhanced = await ocr.recognize(await refineCrop(badge, false), { tessedit_pageseg_mode: '7' });
+  return read(enhanced.data.text);
+}
+
 async function employeeRows(lines, width, ocr, crop) {
   const installment = lines.find(line => normalize(line.text).includes('ty trong tra cham') && line.left > width * 0.35);
   if (installment) {
@@ -105,19 +136,7 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }
       const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
       employee[key] = parse(data.text);
     }
-    const mt = lines.find(line => /^MT\s*\d/i.test(line.text) && line.top > width * 0.35 && line.top < width * 0.55);
-    if (mt) {
-      const left = Math.max(0, mt.left - 6);
-      const top = Math.max(0, mt.top - 6);
-      const box = { left, top, width: Math.min(width - left, mt.right - left + 12), height: Math.min(height - top, Math.round(width * 0.027)) };
-      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
-      const value = data.text.match(/\bMT\s*([\d.]+)\s*tr\b/i)?.[1];
-      if (value && (/\./.test(value) || value === '0')) employee.target = parseNumber(value);
-      else {
-        const original = mt.text.match(/\bMT\s*(\d+\.\d+)\s*tr\b/i)?.[1];
-        if (original) employee.target = parseNumber(original);
-      }
-    }
+    employee.target = await profileTarget(lines, width, height, ocr, crop, refineCrop);
     const missing = Object.entries({ revenue: 'doanh thu QĐ', projected: '% dự kiến', target: 'target cá nhân',
       bill: 'lượt bill', attachment: '% bán kèm' }).filter(([key]) => employee[key] == null).map(([, label]) => label);
     return { kind: 'people', rows: [employee], profile: true,
