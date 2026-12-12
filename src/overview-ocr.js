@@ -147,7 +147,19 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
     }
     const categories = new Map(detail.categories.map(category => [category.id, category]));
     for (const record of detail.records) {
-      record.issues = recordIssues(record, categories.get(record.categoryId));
+      const category = categories.get(record.categoryId);
+      record.issues = recordIssues(record, category);
+      if (!record.issues.includes('Kiểm tra số OCR') && !record.issues.includes('Thiếu tỷ lệ dự kiến')) continue;
+      const left = Math.round(width * 0.80);
+      const top = Math.max(0, Math.round(record.sourceTop - width * 0.005));
+      const box = { left, top, width: Math.round(width * 0.08), height: Math.min(height - top, Math.round(width * 0.024)) };
+      const { data } = await ocr.recognize(await crop(box, 4), {
+        tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,%',
+      });
+      const projected = parsePercent(data.text.trim());
+      if (projected === null) continue;
+      const issues = recordIssues({ ...record, projected }, category);
+      if (issues.length < record.issues.length) Object.assign(record, { projected, issues });
     }
     for (const category of detail.categories) {
       if (category.actual === 0 && category.target > 0) category.projected = 0;
