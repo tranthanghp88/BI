@@ -4,46 +4,63 @@ const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = requir
 const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
   .replace(/[đð]/g, 'd').replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
 
-function employeeProfile(lines, width) {
-  const id = lines.find(line => /^\d{4,7}\s*[-·]\s*BP\b/i.test(line.text));
+function profileIdentity(lines, width) {
+  const id = lines.find(line => line.top < width * 0.12 && line.left < width * 0.35 &&
+    /^\d{4,7}\b/.test(line.text) && (/\bBP\b/i.test(line.text) ||
+      lines.some(other => Math.abs(other.top - line.top) < width * 0.016 &&
+        other.left >= line.right && other.left < line.right + width * 0.055 && /^BP\b/i.test(other.text))));
   const name = id && lines.filter(line => line.top < id.top && line.top > id.top - width * 0.055 &&
-    Math.abs(line.left - id.left) < width * 0.035 && /\p{L}/u.test(line.text)).at(-1);
-  if (!id || !name) return null;
-  const find = (x, key, parse) => {
+    Math.abs(line.left - id.left) < width * 0.035 &&
+    /^\p{L}[\p{L}\p{M} ]+$/u.test(line.text)).at(-1);
+  return name ? { id: id.text.match(/^\d+/)[0], name: name.text } : null;
+}
+
+function employeeProfile(lines, width) {
+  const find = (x, label, parse) => {
     const heading = lines.find(line => line.left / width >= x && line.left / width < x + 0.25 &&
-      line.top / width > 0.33 && line.top / width < 0.57 && normalize(line.text) === key);
+      line.top / width > 0.33 && line.top / width < 0.57 && label.test(normalize(line.text)));
     if (!heading) return null;
     return lines.filter(line => line.left >= heading.left - 8 && line.right < heading.left + width * 0.295 &&
       line.top > heading.top && line.top < heading.top + width * 0.045).map(line => parse(line.text)).find(Number.isFinite) ?? null;
   };
-  return { id: id.text.match(/^\d+/)[0], name: name.text,
-    revenue: find(0, 'doanh thu qd', text => parseNumber(text.replace(/\s*tr$/i, ''))),
-    projected: find(0.35, 'target', parsePercent),
-    bill: find(0.65, 'so luot bill ban hang', parseNumber),
-    attachment: find(0.65, 'ban kem', parsePercent),
+  return {
+    revenue: find(0, /^doanh thu q[db]$/, profileRevenue),
+    projected: find(0.35, /^target$/, parsePercent),
+    bill: find(0.65, /^so luot bill ban hang$/, parseNumber),
+    attachment: find(0.65, /^ban kem$/, parsePercent),
   };
+}
+
+function profileRevenue(text) {
+  const value = text.trim().match(/^(\d+(?:[.,]\d)?)\s*tr$/i)?.[1];
+  return value && (/[.,]/.test(value) || value === '0') ? Number(value.replace(',', '.')) : null;
 }
 
 function employeeRows(lines, width) {
   const installment = lines.find(line => normalize(line.text).includes('ty trong tra cham') && line.left > width * 0.35);
   if (installment) {
     return lines.filter(line => line.top > installment.top + width * 0.095 && line.left > width * 0.50 &&
-      line.right <= width * 0.79 && Number.isFinite(parsePercent(line.text))).flatMap(rate => {
+      line.right <= Math.min(width * 0.86, installment.right + width * 0.04) &&
+      Number.isFinite(parsePercent(line.text))).flatMap(rate => {
       const names = lines.filter(line => line.left < width * 0.13 && line.right <= width * 0.43 &&
         Math.abs(line.top - rate.top) < width * 0.025 && /\p{L}/u.test(line.text));
       return names.length === 1 ? [{ name: names[0].text, installmentRate: parsePercent(rate.text) }] : [];
     });
   }
-  const heading = lines.find(line => normalize(line.text).includes('nhan vien') && line.left < width * 0.20 &&
-    lines.some(other => normalize(other.text) === 'gop' && Math.abs(other.top - line.top) < width * 0.085));
+  const heading = lines.find(line => /^nhan vien\b/.test(normalize(line.text)) && line.left < width * 0.20);
   if (!heading) return null;
+  const deferredHeading = lines.filter(line => /^gop(?: q[dbo])?$/.test(normalize(line.text)) &&
+    line.left > width * 0.35 && line.left < width * 0.83 &&
+    Math.abs(line.top - heading.top) < width * 0.085).sort((a, b) => a.left - b.left)[0];
+  if (!deferredHeading) return null;
+  const columnEnd = deferredHeading.right + width * 0.05;
   const ids = lines.filter(line => line.top > heading.top && line.left < width * 0.26 && /^i?d\s*:\s*\d{4,7}$/i.test(line.text));
   return ids.map((id, index) => {
     const start = Math.max(ids[index - 1]?.top ?? heading.top, id.top - width * 0.11);
     const nearby = lines.filter(line => line.top > start && line.top < id.top);
-    const name = nearby.filter(line => line.left > width * 0.06 && line.right < width * 0.302 && /\p{L}/u.test(line.text))
-      .map(line => line.text).join(' ');
-    const deferred = nearby.filter(line => line.left > width * 0.745 && line.right < width * 0.87)
+    const name = nearby.filter(line => line.left > width * 0.01 && line.right < width * 0.302 && /\p{L}/u.test(line.text))
+      .map(line => line.text.replace(/^[+\s]+/, '')).join(' ');
+    const deferred = nearby.filter(line => line.right > deferredHeading.left && line.right < columnEnd)
       .map(line => parseNumber(line.text)).find(Number.isFinite) ?? null;
     return { id: id.text.replace(/\D/g, ''), name, deferred };
   }).filter(row => row.name);
@@ -54,8 +71,28 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }
   const lines = linesFromTsv(result.data.tsv);
   const text = normalize(result.data.text);
   if (text.includes('so luot bill ban hang') && text.includes('nang suat')) {
-    const employee = employeeProfile(lines, width);
-    if (!employee) throw new Error('Không đọc được mã hoặc tên trên ảnh hồ sơ nhân viên.');
+    let identity = profileIdentity(lines, width);
+    if (!identity) {
+      const box = { left: Math.round(width * 0.13), top: Math.round(width * 0.045),
+        width: Math.round(width * 0.51), height: Math.round(width * 0.056) };
+      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '6' }, { tsv: true });
+      const header = linesFromTsv(data.tsv).map(line => ({
+        ...line, left: box.left + line.left / 3, right: box.left + line.right / 3, top: box.top + line.top / 3,
+      }));
+      identity = profileIdentity(header, width);
+    }
+    if (!identity) throw new Error('Không đọc được mã hoặc tên trên ảnh hồ sơ nhân viên.');
+    const employee = { ...identity, ...employeeProfile(lines, width) };
+    for (const [key, left, span, parse] of [
+      ['revenue', 0.21, 0.13, profileRevenue],
+      ['bill', 0.89, 0.075, parseNumber],
+    ]) {
+      if (employee[key] !== null) continue;
+      const box = { left: Math.round(width * left), top: Math.round(width * 0.39),
+        width: Math.round(width * span), height: Math.round(width * 0.062) };
+      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
+      employee[key] = parse(data.text);
+    }
     const mt = lines.find(line => /^MT\s*\d/i.test(line.text) && line.top > width * 0.35 && line.top < width * 0.55);
     if (mt) {
       const left = Math.max(0, mt.left - 6);

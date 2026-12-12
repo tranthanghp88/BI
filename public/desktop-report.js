@@ -379,8 +379,7 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
-  function drawReport(sheets, title, store, date) {
-    const blocks = sheets.flatMap(sheet => sheet.blocks);
+  function drawReport(sheets, title, store, date, isPersonal) {
     const context = canvas.getContext('2d');
     const width = 1280;
     const margin = 30;
@@ -414,22 +413,50 @@
     write(store, margin, 44, '#ffdf69', 19, true);
     write(displayDate(date), width - 150, 46, '#fff', 18, true);
     paint('#ffcf36', 0, 92, width, 5);
-    for (const block of blocks) {
-      paint('#083a8d', margin, y, content, 31);
-      write(block.title, margin + 10, y + 4, '#fff', 17, true);
+    function drawBlock(block, left, blockWidth) {
+      paint('#083a8d', left, y, blockWidth, 31);
+      write(block.title, left + 10, y + 4, '#fff', 17, true);
       y += 31;
-      const colWidth = content / block.headers.length;
+      drawRows(block, left, blockWidth);
+      y += 13;
+    }
+    function drawRows(block, left, blockWidth) {
+      const colWidth = blockWidth / block.headers.length;
       const data = block.rows.length ? block.rows : [Array.from({ length: block.headers.length }, (_, i) => i === 0 ? 'Chưa có dữ liệu' : '')];
       [block.headers, ...data].forEach((row, index) => {
         const lines = row.map((value, col) => wrap(Number.isFinite(value)
           ? block.percentages.includes(col) ? formatInputNumber(Number((value * 100).toFixed(2))) + '%' : formatInputNumber(value)
           : value || '—', colWidth - 24, 15));
         const height = 12 + Math.max(...lines.map(cell => cell.length)) * 20;
-        paint(index === 0 ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc', margin, y, content, height);
-        lines.forEach((cell, col) => cell.forEach((line, i) => write(line, margin + col * colWidth + 10, y + 5 + i * 20, '#122849', 15, index === 0)));
+        paint(index === 0 ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc', left, y, blockWidth, height);
+        lines.forEach((cell, col) => cell.forEach((line, i) => write(line, left + col * colWidth + 10, y + 5 + i * 20, '#122849', 15, index === 0)));
         y += height;
       });
+    }
+    for (const sheet of sheets) {
+      if (!isPersonal) {
+        for (const block of sheet.blocks) drawBlock(block, margin, content);
+        continue;
+      }
+      const [summary, ...details] = sheet.blocks;
+      const top = y;
+      const start = commands.length;
+      const left = margin + 14;
+      const cardContent = content - 28;
+      paint('#083a8d', margin, y, content, 48);
+      write(summary.title, left, y + 9, '#ffdf69', 24, true);
+      y += 62;
+      drawRows(summary, left, cardContent);
       y += 13;
+      for (const block of details) drawBlock(block, left, cardContent);
+      const height = y - top;
+      commands.splice(start, 0, () => {
+        context.fillStyle = '#cfdef0';
+        context.fillRect(margin, top, content, height);
+        context.fillStyle = '#fff';
+        context.fillRect(margin + 1, top + 1, content - 2, height - 2);
+      });
+      y += 24;
     }
     if (y > 16000) throw new Error('Ảnh vượt chiều cao tối đa. Chọn tải Excel để lấy toàn bộ bảng.');
     canvas.width = width;
@@ -455,7 +482,7 @@
       const action = event.submitter?.value;
       if (action === 'excel') downloadBlob(await createExcel(snapshot, name, date), `${titles[snapshot.chosen]} ${name}.xlsx`);
       else {
-        drawReport(buildReport(snapshot, date), titles[snapshot.chosen], name, date);
+        drawReport(buildReport(snapshot, date), titles[snapshot.chosen], name, date, snapshot.chosen === 'people');
         if (action === 'png') {
           const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
           if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
