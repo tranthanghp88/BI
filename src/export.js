@@ -157,37 +157,92 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
     throw new Error('Số bảng trong báo cáo không hợp lệ.');
   }
   const workbook = new ExcelJS.Workbook();
-  for (const { name, blocks } of sheets) {
+  for (const { name, blocks, layout, cards, headings } of sheets) {
     const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }] });
-    sheet.mergeCells('A1:F1');
-    sheet.getCell('A1').value = `${title} · ${shop}`;
+    const personal = layout === 'personal';
+    const matrix = layout === 'matrix';
+    const lastCol = personal ? 23 : matrix ? Math.max(6, blocks[0].headers.length) : 6;
+    sheet.mergeCells(1, 1, 1, lastCol);
+    const heading = matrix ? `Theo dõi thi đua ngành hàng · Tháng ${date.slice(5, 7)}/${date.slice(0, 4)}` : layout ? name : title;
+    sheet.getCell('A1').value = `${heading} · ${shop}`;
     styleCell(sheet.getCell('A1'), { fill: '083A8D', color: 'FFFFFF', size: 15, bold: true, align: 'left' });
     sheet.getRow(1).height = 29;
     sheet.getCell('A2').value = period;
-    sheet.getCell('D2').value = reportDateValue(date);
-    sheet.getCell('D2').numFmt = '"Ngày chốt: "dd/mm/yyyy';
-    sheet.addRow([]);
-    for (const { title: section, headers, rows, percentages = [] } of blocks) {
-      if (!Array.isArray(headers) || !Array.isArray(rows) || headers.length < 1 || headers.length > 12) {
+    if (matrix) sheet.mergeCells(2, lastCol - 1, 2, lastCol);
+    const dateCell = matrix ? sheet.getCell(2, lastCol - 1) : sheet.getCell('D2');
+    dateCell.value = reportDateValue(date);
+    dateCell.numFmt = '"Ngày chốt: "dd/mm/yyyy';
+    function writeBlock(block, top, start, spans = block.headers.map(() => 1)) {
+      const { title: section, headers, rows, percentages = [] } = block;
+      if (!Array.isArray(headers) || !Array.isArray(rows) || headers.length < 1 || headers.length > (matrix ? 16384 : 12)) {
         throw new Error('Cột hoặc dòng báo cáo không hợp lệ.');
       }
-      const heading = sheet.addRow([section]);
-      if (headers.length > 1) sheet.mergeCells(heading.number, 1, heading.number, headers.length);
-      styleCell(heading.getCell(1), { fill: '083A8D', color: 'FFFFFF', bold: true, align: 'left' });
-      const header = sheet.addRow(headers);
-      header.eachCell(cell => styleCell(cell, { fill: 'FFDF69', bold: true, align: 'left' }));
-      for (const [index, values] of rows.entries()) {
-        const row = sheet.addRow(values.map(value => typeof value === 'string' ? value : numberOrBlank(value)));
-        row.eachCell((cell, column) => {
+      const span = spans.reduce((sum, amount) => sum + amount, 0);
+      if (!matrix) {
+        if (span > 1) sheet.mergeCells(top, start, top, start + span - 1);
+        const heading = sheet.getCell(top++, start);
+        heading.value = section;
+        styleCell(heading, { fill: '083A8D', color: personal ? 'FFDF69' : 'FFFFFF', bold: true, align: 'left' });
+      }
+      for (const [index, values] of [headers, ...rows].entries()) {
+        const row = sheet.getRow(top + index);
+        let column = start;
+        headers.forEach((label, offset) => {
+          const value = values[offset];
+          if (spans[offset] > 1) sheet.mergeCells(row.number, column, row.number, column + spans[offset] - 1);
+          const cell = row.getCell(column);
+          column += spans[offset];
+          cell.value = typeof value === 'string' ? value : numberOrBlank(value);
           const numeric = typeof cell.value === 'number';
-          if (numeric) cell.numFmt = percentages.includes(column - 1) ? '0.00%'
+          if (numeric) cell.numFmt = percentages.includes(offset) ? '0.00%'
             : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
-          styleCell(cell, { fill: index % 2 ? 'EDF5FF' : 'FFFFFF', align: numeric ? 'right' : 'left' });
+          const projected = index && numeric && label === '% dự kiến' && (matrix || personal && headers.length === 4);
+          styleCell(cell, {
+            fill: matrix && offset === 1 ? 'D4ECAA' : !index ? 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
+            color: projected ? value >= 1 ? '08783F' : 'BD2130' : '181818',
+            bold: !index || Boolean(projected), align: numeric ? 'right' : 'left',
+          });
+          if (personal || matrix) {
+            const chars = Math.max(8, (matrix && offset === 1 ? 33 : spans[offset] * 13) - 2);
+            const lines = typeof value === 'string' ? value.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / chars)), 0) : 1;
+            row.height = Math.max(row.height || 0, 5 + lines * 15);
+          }
         });
       }
-      sheet.addRow([]);
+      return top + rows.length + 2;
     }
-    for (const column of sheet.columns) column.width = [24, 34, 32, 24, 18, 19][column.number - 1] || 18;
+    let top = 4;
+    if (personal) {
+      for (let i = 0; i < cards.length; i += 3) {
+        let bottom = top;
+        cards.slice(i, i + 3).forEach((card, col) => {
+          let next = top;
+          for (const block of card.blocks) {
+            const spans = block.headers.length === 4 ? [3, 1, 1, 2] : block.headers.length === 1 ? [7] : undefined;
+            next = writeBlock(block, next, 1 + col * 8, spans);
+          }
+          bottom = Math.max(bottom, next);
+        });
+        top = bottom;
+      }
+      for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col % 8 === 0 ? 3 : 14;
+    } else if (matrix) {
+      for (const [index, person] of headings.entries()) {
+        const col = 3 + index * 3;
+        sheet.mergeCells(top, col, top, col + 2);
+        sheet.getCell(top, col).value = person;
+        styleCell(sheet.getCell(top, col), { fill: 'FFDF69', bold: true });
+      }
+      sheet.getRow(top).height = 31;
+      sheet.getCell(top, 2).value = 'Nhân viên';
+      styleCell(sheet.getCell(top, 2), { fill: 'D4ECAA', bold: true });
+      writeBlock(blocks[0], top + 1, 1);
+      sheet.views = [{ state: 'frozen', xSplit: 2, ySplit: 5 }];
+      for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col === 1 ? 7 : col === 2 ? 34 : 15;
+    } else {
+      for (const block of blocks) top = writeBlock(block, top, 1);
+      for (const column of sheet.columns) column.width = [24, 34, 32, 24, 18, 19][column.number - 1] || 18;
+    }
   }
   return workbook.xlsx.writeBuffer();
 }

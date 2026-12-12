@@ -147,6 +147,7 @@ function parseMobileTable(lines, width) {
       if (category && /[\p{L}\p{N}]+_[\p{L}\p{N}]+_/u.test(shopLines[0].text) && Number.isFinite(actual)) {
         category.shopActual = actual;
         category.shopTarget = target;
+        category.shopProjected = projected;
       }
       if (category && actual !== null && category.actual === actual && target !== null) {
         category.target = target;
@@ -314,6 +315,7 @@ function mergeScans(scans) {
         projected: category.projected ?? previous.projected,
         shopActual: category.shopActual ?? previous.shopActual,
         shopTarget: category.shopActual != null ? category.shopTarget : previous.shopTarget,
+        shopProjected: category.shopProjected ?? previous.shopProjected,
         unit: category.unit ?? previous.unit,
         hasDetails: previous.hasDetails || category.hasDetails,
       } : category);

@@ -51,6 +51,14 @@
           <div class="table-scroll"><table><thead><tr>${Object.values(labels).map(label => `<th scope="col">${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
           <button type="button" class="button secondary" data-add="${kind}">Thêm dòng</button>
         </details>`).join('')}
+      <details data-people-only>
+        <summary>Quản lý Ngành hàng</summary>
+        <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Nhóm thi đua</th></tr></thead>
+        <tbody data-competition-list></tbody></table></div>
+      </details>
+      <label class="overview-choice" data-people-only>Mẫu ảnh
+        <select name="peopleLayout"><option value="personal">KPI cá nhân</option><option value="matrix">Theo dõi thi đua ngành hàng</option></select>
+      </label>
       <div class="action-buttons"><button class="button primary" type="submit" value="preview">Xem trước</button>
         <button class="button secondary" type="submit" value="png">Tải ảnh</button>
         <button class="button secondary" type="submit" value="excel">Tải Excel</button></div>
@@ -69,6 +77,34 @@
   const pct = value => Number.isFinite(value) ? value / 100 : null;
   const roundAmount = value => Number.isFinite(value) ? Number(value.toFixed(2)) : null;
   let cloudOverview = false;
+  let monthlyCategories = [];
+  const competition = panel.querySelector('[data-competition-list]');
+  const categoryGroups = () => Object.fromEntries(Array.from(competition.querySelectorAll('select'), input =>
+    [input.dataset.category, input.value]));
+  const categoryNames = snapshot => Array.from(new Map(
+    [...(snapshot.monthlyCategories || []), ...snapshot.categories, ...snapshot.detail]
+      .filter(row => row.name).map(row => [normalizeName(row.name), row.name])
+  ).values());
+
+  function showCompetition(snapshot) {
+    competition.replaceChildren();
+    for (const name of categoryNames(snapshot)) {
+      const row = competition.insertRow();
+      row.insertCell().textContent = name;
+      const input = document.createElement('select');
+      input.dataset.category = normalizeName(name);
+      input.setAttribute('aria-label', `Nhóm thi đua của ${name}`);
+      input.add(new Option('Thi đua thường', 'regular'));
+      input.add(new Option('Thi đua vượt trội', 'advanced'));
+      input.value = snapshot.categoryGroups?.[input.dataset.category] === 'advanced' ? 'advanced' : 'regular';
+      row.insertCell().append(input);
+    }
+    if (!competition.rows.length) {
+      const cell = competition.insertRow().insertCell();
+      cell.colSpan = 2;
+      cell.textContent = 'Chưa có ngành hàng thi đua.';
+    }
+  }
   attachCalendar(field('weekStart'), 'ngày bắt đầu tuần');
 
   function addRow(kind, item = {}) {
@@ -92,7 +128,10 @@
     remove.type = 'button';
     remove.className = 'link-button';
     remove.textContent = 'Bỏ dòng';
-    remove.onclick = () => row.remove();
+    remove.onclick = () => {
+      row.remove();
+      if (kind !== 'people') showCompetition(capture());
+    };
     row.insertCell().append(remove);
   }
   function rows(kind) {
@@ -105,14 +144,22 @@
     panel.querySelector('[data-editor=people]').hidden = choice.value === 'realtime';
     panel.querySelector('[data-editor=categories]').hidden = choice.value === 'people';
     panel.querySelector('[data-target-settings]').hidden = choice.value === 'people';
+    for (const element of panel.querySelectorAll('[data-people-only]')) element.hidden = choice.value !== 'people';
     showTargetAllocation();
     canvas.hidden = true;
   }
   choice.addEventListener('change', updateType);
   updateType();
+  showCompetition(capture());
+  field('peopleLayout').addEventListener('change', () => { canvas.hidden = true; });
+  form.addEventListener('change', event => {
+    if (event.target.matches('[data-key=name]') && event.target.closest('[data-rows]:not([data-rows=people])')) showCompetition(capture());
+  });
   panel.querySelectorAll('[data-add]').forEach(button => button.onclick = () => addRow(button.dataset.add));
   function capture() {
     return { chosen: choice.value, people: rows('people'), categories: rows('categories'), detail: rows('detail'),
+      peopleLayout: field('peopleLayout').value, categoryGroups: categoryGroups(),
+      monthlyCategories: monthlyCategories.map(row => ({ ...row })),
       store: readTotals('store'), realtime: readTotals('realtime'),
       goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
         key, field(key).type === 'checkbox' ? field(key).checked : field(key).value,
@@ -154,6 +201,8 @@
   form.addEventListener('input', showTargetAllocation);
   $('reportDateInput').addEventListener('input', showTargetAllocation);
   function restore(snapshot) {
+    monthlyCategories = snapshot.monthlyCategories || [];
+    field('peopleLayout').value = snapshot.peopleLayout === 'matrix' ? 'matrix' : 'personal';
     for (const kind of ['people','categories','detail']) {
       tbody(kind).replaceChildren();
       for (const row of snapshot[kind] || []) addRow(kind, row);
@@ -168,6 +217,7 @@
       else if (input) input.value = value;
     }
     if (Object.hasOwn(titles, snapshot.chosen)) choice.value = snapshot.chosen;
+    showCompetition(snapshot);
     updateType();
   }
   function merge(result, snapshot) {
@@ -185,7 +235,7 @@
       if (!row) snapshot.people.push(incoming);
       else for (const [key, value] of Object.entries(incoming)) {
         if (value == null || value === '') continue;
-        if (key !== 'name' || !row.name) row[key] = value;
+        if (key !== 'name' || !row.name || result.profile && incoming.id === row.id) row[key] = value;
         else if (normalizeName(row.name) === normalizeName(value)) {
           const incomingWords = value.split(/\s+/);
           const accents = word => word.normalize('NFD').match(/\p{M}/gu)?.length || 0;
@@ -219,6 +269,12 @@
       if (result.kind === 'detail') for (const category of categories) {
         const found = snapshot.categories.find(row => normalizeName(row.name) === normalizeName(category.label));
         if (!found) snapshot.categories.push({ name: category.label });
+        const total = { name: category.label, target: category.shopTarget,
+          actual: category.shopActual, projected: category.shopProjected };
+        snapshot.monthlyCategories ||= [];
+        const index = snapshot.monthlyCategories.findIndex(row => normalizeName(row.name) === normalizeName(total.name));
+        if (index < 0) snapshot.monthlyCategories.push(total);
+        else Object.assign(snapshot.monthlyCategories[index], Object.fromEntries(Object.entries(total).filter(([, value]) => value != null)));
       }
     }
   }
@@ -239,7 +295,7 @@
         legacy.open(snapshot);
         const old = legacy.dashboardData();
         if (old) {
-          const fresh = { people: [], categories: [], detail: [] };
+          const fresh = { people: [], categories: [], detail: [], monthlyCategories: [] };
           merge({ kind: 'detail', detail: old }, fresh);
           restore(fresh);
           hasOverview = true;
@@ -271,6 +327,7 @@
     const batch = [...files];
     const current = capture();
     const failures = [];
+    const warnings = [];
     let read = 0;
     try {
       for (const [index, file] of batch.entries()) {
@@ -279,6 +336,7 @@
           const result = globalThis.BIWeb ? await BIWeb.scanOverview(file)
             : await (await postReport('/api/scan-revenue', { mode: 'overview', image: await fileToDataUrl(file) })).json();
           merge(result, current);
+          if (result.warning) warnings.push(`${file.name}: ${result.warning}`);
           read++;
         } catch (error) { failures.push(`${file.name}: ${error.message}`); }
       }
@@ -287,7 +345,8 @@
         hasOverview = true;
         cloudOverview = false;
       }
-      setStatus(`Đã đọc ${read}/${batch.length} ảnh.${failures.length ? ' ' + failures.join(' · ') : ' Kiểm tra số liệu trước khi xuất.'}`, Boolean(failures.length));
+      const issues = [...failures, ...warnings];
+      setStatus(`Đã đọc ${read}/${batch.length} ảnh. ${issues.length ? issues.join(' · ') : 'Kiểm tra số liệu trước khi xuất.'}`, Boolean(issues.length));
     } finally {
       scanning = false;
       $('scanBtn').disabled = !files.length;
@@ -300,25 +359,45 @@
   const divide = (n, d) => Number.isFinite(n) && d > 0 ? n / d : null;
   const rank = value => Number.isFinite(value) ? value : -Infinity;
 
+  function employeeReports(snapshot, people) {
+    const labels = categoryNames(snapshot);
+    const details = new Map(snapshot.detail.filter(row => row.basis === 'monthly')
+      .map(row => [`${row.id}:${normalizeName(row.name)}`, row]));
+    const shops = new Map((snapshot.monthlyCategories || []).map(row => [normalizeName(row.name), row]));
+    const values = row => [row?.target, row?.actual, pct(row?.projected)];
+    const nameOf = person => [person.id, person.name].filter(Boolean).join(' - ');
+    const groups = [['regular', 'Thi đua thường'], ['advanced', 'Thi đua vượt trội']];
+    const cards = people.map(person => ({ blocks: [
+      section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% dự kiến', 'DT trả chậm', '% trả chậm', 'Lượt bill', '% bán kèm'],
+        [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate), person.bill, pct(person.attachment)]], [2, 4, 6]),
+      ...groups.map(([group, name]) => section(name, ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
+        labels.filter(label => (snapshot.categoryGroups?.[normalizeName(label)] || 'regular') === group)
+          .map(label => [label, ...values(person.id ? details.get(`${person.id}:${normalizeName(label)}`) : null)]), [3]))
+        .filter(block => block.rows.length),
+      ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
+    ] }));
+    const includeShop = Array.from(shops.values()).some(row => Number.isFinite(row.actual) || Number.isFinite(row.target));
+    const headings = people.map(nameOf);
+    if (includeShop) headings.push('Tổng siêu thị');
+    const headers = ['STT', 'Ngành hàng', ...headings.flatMap(() => ['Target', 'Lũy kế', '% dự kiến'])];
+    const matrix = section('Theo dõi thi đua ngành hàng', headers, labels.map((label, index) => {
+      const key = normalizeName(label);
+      const metrics = people.flatMap(person => values(person.id ? details.get(`${person.id}:${key}`) : null));
+      if (includeShop) metrics.push(...values(shops.get(key)));
+      return [index + 1, label, ...metrics];
+    }), headings.map((_, index) => 4 + index * 3));
+    return [
+      { name: 'KPI cá nhân', layout: 'personal', cards },
+      { name: 'Thi đua ngành hàng', layout: 'matrix', headings, blocks: [matrix] },
+    ];
+  }
+
   function buildReport(snapshot, date) {
     const type = snapshot.chosen;
     const people = [...snapshot.people].sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
     const allocation = targetAllocation(snapshot.store.target, snapshot.goals, date);
     const names = new Map(people.map(person => [person.id, person.name]));
-    if (type === 'people') {
-      return people.map((person, index) => ({
-        name: `NV ${index + 1}`,
-        blocks: [
-          section(`${person.id ? person.id + ' · ' : ''}${person.name}`, [
-            'Doanh thu QĐ', 'Target cá nhân', '% dự kiến', 'Doanh thu trả chậm', 'Tỷ trọng trả chậm', 'Lượt bill', 'Tỷ lệ bán kèm',
-          ], [[person.revenue, person.target, pct(person.projected), person.deferred, pct(person.installmentRate), person.bill, pct(person.attachment)]], [2, 4, 6]),
-          section('Khai thác ngành hàng', ['Ngành hàng', 'Kỳ nguồn', 'Target', 'Doanh thu lũy kế', '% dự kiến'],
-            snapshot.detail.filter(row => person.id && row.id === person.id).map(row =>
-              [row.name, row.basis === 'monthly' ? 'Lũy kế tháng' : 'Theo ngày', row.target, row.actual, pct(row.projected)]), [4]),
-          ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
-        ],
-      }));
-    }
+    if (type === 'people') return employeeReports(snapshot, people);
     if (type === 'realtime') {
       const totals = snapshot.realtime;
       const target = totals.target ?? allocation?.amount;
@@ -379,9 +458,12 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
-  function drawReport(sheets, title, store, date, isPersonal) {
+  function drawReport(report, title, store, date) {
     const context = canvas.getContext('2d');
-    const width = 1280;
+    const personal = report.layout === 'personal';
+    const matrix = report.layout === 'matrix';
+    const matrixWidths = matrix ? [50, 250, ...report.headings.flatMap(() => [96, 96, 104])] : [];
+    const width = personal ? 1920 : matrix ? 60 + matrixWidths.reduce((sum, value) => sum + value, 0) : 1280;
     const margin = 30;
     const content = width - 2 * margin;
     const commands = [];
@@ -417,53 +499,85 @@
       paint('#083a8d', left, y, blockWidth, 31);
       write(block.title, left + 10, y + 4, '#fff', 17, true);
       y += 31;
-      drawRows(block, left, blockWidth);
+      const widths = personal && block.headers.length === 4
+        ? [0.40, 0.19, 0.19, 0.22].map(ratio => blockWidth * ratio) : undefined;
+      drawRows(block, left, blockWidth, widths);
       y += 13;
     }
-    function drawRows(block, left, blockWidth) {
-      const colWidth = blockWidth / block.headers.length;
+    function drawRows(block, left, blockWidth, widths = block.headers.map(() => blockWidth / block.headers.length)) {
+      let next = left;
+      const starts = widths.map(colWidth => { const offset = next; next += colWidth; return offset; });
       const data = block.rows.length ? block.rows : [Array.from({ length: block.headers.length }, (_, i) => i === 0 ? 'Chưa có dữ liệu' : '')];
       [block.headers, ...data].forEach((row, index) => {
         const lines = row.map((value, col) => wrap(Number.isFinite(value)
           ? block.percentages.includes(col) ? formatInputNumber(Number((value * 100).toFixed(2))) + '%' : formatInputNumber(value)
-          : value || '—', colWidth - 24, 15));
+          : value || '—', widths[col] - 20, 15));
         const height = 12 + Math.max(...lines.map(cell => cell.length)) * 20;
-        paint(index === 0 ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc', left, y, blockWidth, height);
-        lines.forEach((cell, col) => cell.forEach((line, i) => write(line, left + col * colWidth + 10, y + 5 + i * 20, '#122849', 15, index === 0)));
+        const fill = personal && block.headers.length === 1 ? '#fff2c6' : index === 0 ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc';
+        paint(fill, left, y, blockWidth, height);
+        lines.forEach((cell, col) => {
+          const projected = index > 0 && block.headers[col] === '% dự kiến' && Number.isFinite(row[col]) &&
+            (matrix || block.headers.length === 4);
+          const color = projected ? row[col] >= 1 ? '#08783f' : '#bd2130' : '#122849';
+          if (matrix && col === 1) paint('#d4ecaa', starts[col], y, widths[col], height);
+          if (matrix) paint('#a8b6c8', starts[col], y, 1, height);
+          cell.forEach((line, i) => write(line, starts[col] + 10, y + 5 + i * 20, color, index === 0 ? 14 : 15, index === 0 || projected));
+          if (personal && projected) {
+            const bar = widths[col] - 20;
+            paint('#d7e1ee', starts[col] + 10, y + height - 6, bar, 4);
+            paint(color, starts[col] + 10, y + height - 6, bar * Math.min(1, Math.max(0, row[col])), 4);
+          }
+        });
+        if (matrix) paint('#a8b6c8', left, y + height - 1, blockWidth, 1);
         y += height;
       });
     }
-    for (const sheet of sheets) {
-      if (!isPersonal) {
-        for (const block of sheet.blocks) drawBlock(block, margin, content);
-        continue;
+    if (personal) {
+      const cardWidth = (content - 36) / 3;
+      for (let i = 0; i < report.cards.length; i += 3) {
+        const top = y;
+        let bottom = top;
+        report.cards.slice(i, i + 3).forEach(({ blocks }, col) => {
+          y = top;
+          const left = margin + col * (cardWidth + 18);
+          for (const [index, block] of blocks.entries()) {
+            if (index === 0) {
+              const lines = wrap(block.title, cardWidth - 24, 20);
+              paint('#083a8d', left, y, cardWidth, 14 + lines.length * 24);
+              lines.forEach((line, n) => write(line, left + 10, y + 6 + n * 24, '#ffdf69', 20, true));
+              y += 14 + lines.length * 24;
+              drawRows(block, left, cardWidth);
+              y += 10;
+            } else drawBlock(block, left, cardWidth);
+          }
+          bottom = Math.max(bottom, y);
+        });
+        y = bottom + 12;
       }
-      const [summary, ...details] = sheet.blocks;
-      const top = y;
-      const start = commands.length;
-      const left = margin + 14;
-      const cardContent = content - 28;
-      paint('#083a8d', margin, y, content, 48);
-      write(summary.title, left, y + 9, '#ffdf69', 24, true);
-      y += 62;
-      drawRows(summary, left, cardContent);
-      y += 13;
-      for (const block of details) drawBlock(block, left, cardContent);
-      const height = y - top;
-      commands.splice(start, 0, () => {
-        context.fillStyle = '#cfdef0';
-        context.fillRect(margin, top, content, height);
-        context.fillStyle = '#fff';
-        context.fillRect(margin + 1, top + 1, content - 2, height - 2);
+    } else if (matrix) {
+      const names = report.headings.map(name => wrap(name, 276, 17));
+      const height = 14 + Math.max(1, ...names.map(lines => lines.length)) * 21;
+      paint('#d4ecaa', margin, y, 300, height);
+      write('Nhân viên', margin + 60, y + 7, '#122849', 17, true);
+      names.forEach((lines, index) => {
+        const left = margin + 300 + index * 296;
+        paint('#ffdf69', left, y, 295, height);
+        lines.forEach((line, i) => write(line, left + 10, y + 7 + i * 21, '#122849', 17, true));
       });
-      y += 24;
+      y += height;
+      drawRows(report.blocks[0], margin, content, matrixWidths);
+    } else {
+      for (const block of report.blocks) drawBlock(block, margin, content);
     }
-    if (y > 16000) throw new Error('Ảnh vượt chiều cao tối đa. Chọn tải Excel để lấy toàn bộ bảng.');
+    if (y > 16000 || width > 16000 || width * y > 64000000) {
+      throw new Error('Ảnh vượt kích thước tối đa. Chọn tải Excel để lấy toàn bộ bảng.');
+    }
     canvas.width = width;
     canvas.height = y + 10;
     context.fillStyle = '#f4f8fd';
     context.fillRect(0, 0, width, canvas.height);
     commands.forEach(command => command());
+    canvas.classList.toggle('matrix-canvas', matrix);
     canvas.hidden = false;
   }
   form.addEventListener('submit', async event => {
@@ -482,11 +596,15 @@
       const action = event.submitter?.value;
       if (action === 'excel') downloadBlob(await createExcel(snapshot, name, date), `${titles[snapshot.chosen]} ${name}.xlsx`);
       else {
-        drawReport(buildReport(snapshot, date), titles[snapshot.chosen], name, date, snapshot.chosen === 'people');
+        const reports = buildReport(snapshot, date);
+        const report = snapshot.chosen === 'people' ? reports.find(sheet => sheet.layout === snapshot.peopleLayout) : reports[0];
+        const title = report.layout === 'matrix' ? `Theo dõi thi đua ngành hàng · Tháng ${displayDate(date).slice(3)}`
+          : snapshot.chosen === 'people' ? report.name : titles[snapshot.chosen];
+        drawReport(report, title, name, date);
         if (action === 'png') {
           const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
           if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
-          downloadBlob(blob, `${titles[snapshot.chosen]} ${name}.png`);
+          downloadBlob(blob, `${report.name} ${name}.png`);
         }
       }
     } catch (error) { output.textContent = error.message; }

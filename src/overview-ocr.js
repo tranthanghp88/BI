@@ -36,7 +36,7 @@ function profileRevenue(text) {
   return value && (/[.,]/.test(value) || value === '0') ? Number(value.replace(',', '.')) : null;
 }
 
-function employeeRows(lines, width) {
+async function employeeRows(lines, width, ocr, crop) {
   const installment = lines.find(line => normalize(line.text).includes('ty trong tra cham') && line.left > width * 0.35);
   if (installment) {
     return lines.filter(line => line.top > installment.top + width * 0.095 && line.left > width * 0.50 &&
@@ -55,15 +55,25 @@ function employeeRows(lines, width) {
   if (!deferredHeading) return null;
   const columnEnd = deferredHeading.right + width * 0.05;
   const ids = lines.filter(line => line.top > heading.top && line.left < width * 0.26 && /^i?d\s*:\s*\d{4,7}$/i.test(line.text));
-  return ids.map((id, index) => {
+  const rows = [];
+  for (const [index, id] of ids.entries()) {
     const start = Math.max(ids[index - 1]?.top ?? heading.top, id.top - width * 0.11);
     const nearby = lines.filter(line => line.top > start && line.top < id.top);
     const name = nearby.filter(line => line.left > width * 0.01 && line.right < width * 0.302 && /\p{L}/u.test(line.text))
       .map(line => line.text.replace(/^[+\s]+/, '')).join(' ');
-    const deferred = nearby.filter(line => line.right > deferredHeading.left && line.right < columnEnd)
+    if (!name) continue;
+    let deferred = nearby.filter(line => line.left >= deferredHeading.left - width * 0.02 && line.right < columnEnd)
       .map(line => parseNumber(line.text)).find(Number.isFinite) ?? null;
-    return { id: id.text.replace(/\D/g, ''), name, deferred };
-  }).filter(row => row.name);
+    if (deferred === null) {
+      const left = Math.round(deferredHeading.left - width * 0.02);
+      const top = Math.round(id.top - width * 0.039);
+      const box = { left, top, width: Math.round(columnEnd) - left, height: Math.round(width * 0.041) };
+      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
+      deferred = parseNumber(data.text);
+    }
+    rows.push({ id: id.text.replace(/\D/g, ''), name, deferred });
+  }
+  return rows;
 }
 
 async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }) {
@@ -83,12 +93,14 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }
     }
     if (!identity) throw new Error('Không đọc được mã hoặc tên trên ảnh hồ sơ nhân viên.');
     const employee = { ...identity, ...employeeProfile(lines, width) };
-    for (const [key, left, span, parse] of [
-      ['revenue', 0.21, 0.13, profileRevenue],
-      ['bill', 0.89, 0.075, parseNumber],
+    for (const [key, left, span, top, parse] of [
+      ['revenue', 0.21, 0.13, 0.39, profileRevenue],
+      ['projected', 0.56, 0.09, 0.39, parsePercent],
+      ['bill', 0.89, 0.075, 0.39, parseNumber],
+      ['attachment', 0.88, 0.085, 0.476, parsePercent],
     ]) {
       if (employee[key] !== null) continue;
-      const box = { left: Math.round(width * left), top: Math.round(width * 0.39),
+      const box = { left: Math.round(width * left), top: Math.round(width * top),
         width: Math.round(width * span), height: Math.round(width * 0.062) };
       const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
       employee[key] = parse(data.text);
@@ -106,9 +118,12 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop }
         if (original) employee.target = parseNumber(original);
       }
     }
-    return { kind: 'people', rows: [employee] };
+    const missing = Object.entries({ revenue: 'doanh thu QĐ', projected: '% dự kiến', target: 'target cá nhân',
+      bill: 'lượt bill', attachment: '% bán kèm' }).filter(([key]) => employee[key] == null).map(([, label]) => label);
+    return { kind: 'people', rows: [employee], profile: true,
+      warning: missing.length ? `Cần kiểm tra ${employee.name} (${missing.join(', ')})` : '' };
   }
-  const staff = employeeRows(lines, width);
+  const staff = await employeeRows(lines, width, ocr, crop);
   if (staff?.length) return { kind: 'people', rows: staff };
   if (lines.some(line => normalize(line.text) === 'chuong trinh')) {
     if (/target\s+ngay/.test(text) || lines.some(line => normalize(line.text) === 'ngay' && line.left > width * 0.55 && line.left < width * 0.72)) {
