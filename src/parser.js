@@ -100,13 +100,21 @@ function recordIssues(record, category) {
 function parseExportedCompetition(lines, width) {
   const title = lines.find(line => line.top < width * 0.065 &&
     /^bc thi dua\b/.test(normalizedName(line.text)));
-  const heading = title && lines.find(line => line.right < width * 0.35 &&
-    line.top > title.top && line.top < width * 0.15 && /^(?:c?huong|chuong) trinh$/.test(normalizedName(line.text)));
-  if (!heading || !lines.some(line => Math.abs(line.top - heading.top) < width * 0.014 &&
-    line.left > width * 0.60 && /du kien hoan thanh/.test(normalizedName(line.text))) ||
-    !lines.some(line => Math.abs(line.top - heading.top) < width * 0.014 && /^target$/i.test(line.text))) return null;
-  const date = lines.find(line => line.top < heading.top && /\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/.test(line.text));
-  const metadata = { period: title.text.match(/Tháng\s+\d{1,2}\/\d{4}/i)?.[0] || '',
+  const header = lines.filter(line => line.top > width * 0.05 && line.top < width * 0.15);
+  const actualHeader = header.find(line => line.left > width * 0.30 && line.right < width * 0.46 &&
+    /\bthuc hien\b/.test(normalizedName(line.text)));
+  const targetHeader = header.find(line => line.left > width * 0.46 && line.right < width * 0.59 &&
+    /^target$/i.test(line.text));
+  const forecastHeader = header.find(line => line.left > width * 0.59 && /\bdu kien\b/.test(normalizedName(line.text)));
+  const headings = [actualHeader, targetHeader, forecastHeader].filter(Boolean);
+  const periodRow = /^T[\dIl]{1,2}\s*[-–]/i;
+  const rowLabel = text => text.replace(/^[^\p{L}\p{N}]+/u, '');
+  const hasPeriodRows = lines.some(line => line.left < width * 0.075 && periodRow.test(rowLabel(line.text)));
+  if (headings.length < 2 || (!title && (headings.length !== 3 || !hasPeriodRows))) return null;
+  const headerTop = Math.max(...headings.map(line => line.top));
+  if (headerTop - Math.min(...headings.map(line => line.top)) > width * 0.025) return null;
+  const date = lines.find(line => line.top < headerTop && /\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/.test(line.text));
+  const metadata = { period: title?.text.match(/Tháng\s+\d{1,2}\/\d{4}/i)?.[0] || '',
     capturedAt: date?.text.match(/\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/)?.[0] || '', shop: '' };
   const categories = [], employees = new Map(), records = [], repairs = [];
   let current;
@@ -130,15 +138,26 @@ function parseExportedCompetition(lines, width) {
     }
   }
   for (const line of lines) {
-    if (line.top <= heading.top + width * 0.022 || line.left >= width * 0.18) continue;
-    const label = line.text.replace(/^[^\p{L}\p{N}]+/u, '');
-    if (/^T\d{1,2}\s*[-–]/i.test(label)) {
-      let name = cleanMobileHeading(label.replace(/^T\d{1,2}\s*[-–]\s*/i, '')
-        .replace(/\s+(?:57|ot|or)$/i, ''));
+    if (line.top <= headerTop + width * 0.022 || line.left >= width * 0.18) continue;
+    const label = rowLabel(line.text);
+    if (periodRow.test(label)) {
+      let rawName = label.replace(periodRow, '').trim();
+      if (rawName.length < 4) {
+        const continuation = lines.find(other => other.left > line.right && other.right < width * 0.34 &&
+          Math.abs(other.top - line.top) < width * 0.008 && /^\p{L}{2}/u.test(other.text));
+        if (continuation) rawName += ' ' + continuation.text;
+      }
+      let name = cleanMobileHeading(rawName
+        .replace(/[.\s]+(?:57|5t|st|ot|or|of|b7)$/i, '').replace(/[.\]]+$/, '').trim());
       const key = normalizedName(name).replace(/[^a-z0-9]/g, '');
       const canonical = { vaytienmatmathe: 'Vay tiền mặt & Mở thẻ', vaytienmatmath: 'Vay tiền mặt & Mở thẻ', trachamhomecredit: 'Trả chậm Home Credit',
-        simvas: 'SIM + VAS', baohiemtong: 'Bảo hiểm tổng', baohiemncc: 'Bảo hiểm NCC' };
+        simvas: 'SIM + VAS', baohiemtong: 'Bảo hiểm tổng', baohiemncc: 'Bảo hiểm NCC',
+        cesamsung: 'CE Samsung', tivitcl: 'Tivi TCL', maylocnuoc: 'Máy lọc nước',
+        meylocnuec: 'Máy lọc nước', dientu: 'Điện tử', dithoaivivorealme: 'Điện thoại Vivo & Realme',
+        donghdsmartwatch: 'Đồng hồ & Smartwatch',
+        maygiatmaysaymayruachen: 'Máy giặt, Máy sấy, Máy rửa chén' };
       if (key.startsWith('trachamkhongtinhhc')) name = 'Trả chậm (Không tính HC) & Ví trả sau';
+      else if (key.startsWith('hutbuimaylockk')) name = 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm';
       else name = canonical[key] || name;
       if (!name) continue;
       current = { id: name.toLocaleLowerCase('vi'), label: name, hasDetails: false };
@@ -148,7 +167,7 @@ function parseExportedCompetition(lines, width) {
       continue;
     }
     if (!current) continue;
-    if (/^[\p{L}\d]+_[\p{L}\d]+_/u.test(label)) {
+    if (/^[\p{L}\d.]+_[\p{L}\d.]+_/u.test(label)) {
       metadata.shop ||= label;
       metrics(line, current, true);
       continue;

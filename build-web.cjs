@@ -1,4 +1,5 @@
 const { cp, mkdir, readdir, copyFile, readFile, writeFile } = require('node:fs/promises');
+const { createHash } = require('node:crypto');
 const esbuild = require('esbuild');
 const { cloudConfig } = require('./src/cloud-config');
 
@@ -17,9 +18,10 @@ async function build() {
     await copyFile(`node_modules/@tesseract.js-data/${language}/4.0.0/${language}.traineddata.gz`, `dist/ocr/${language}.traineddata.gz`);
   }
   await esbuild.build({ entryPoints: ['src/web-entry.js'], bundle: true, platform: 'browser', minify: true, outfile: 'dist/web.js' });
+  const ocrVersion = createHash('sha256').update(await readFile('dist/web.js')).digest('hex').slice(0, 12);
   const html = await readFile('public/index.html', 'utf8');
   await writeFile('dist/index.html', html
-    .replace('<script src="/app.js"', '<script src="/web.js" defer></script>\n  <script src="/app.js"')
+    .replace('<script src="/app.js"', `<script src="/web.js?v=${ocrVersion}" defer></script>\n  <script src="/app.js"`)
     .replace('</head>', '<link rel="stylesheet" href="/desktop-report.css">\n  <script src="/desktop-report.js" defer></script>\n</head>'));
 }
 

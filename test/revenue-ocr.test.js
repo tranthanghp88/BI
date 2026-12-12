@@ -7,7 +7,7 @@ test('recognizes the exported competition grid with OCR damage and ignores the i
   const lines = [
     [16, 275, 18, 'BC Thi đua - Tháng 12/2026 - Lily kế'],
     [16, 350, 36, 'Báo cáo lưới - 1 chương trình'],
-    [123, 225, 80, 'HƯƠNG TRÌNH'],
+    [123, 225, 80, 'CHUGNG TRÌNH'],
     [489, 541, 83, 'TARGET'],
     [644, 806, 80, '% DỰ KIẾN HOÀN THÀNH'],
     [26, 180, 118, '− T12 - Bảo hiểm tổng'],
