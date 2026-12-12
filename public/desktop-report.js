@@ -26,12 +26,21 @@
     <h2>Báo cáo tổng quan</h2>
     <label class="overview-choice">Chọn bảng<select id="overviewType">${Object.entries(titles).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>
     <form novalidate>
-      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).map(([key, label]) => `<label>${label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
+      <fieldset data-target-settings><legend>Phân bổ target theo ngày</legend>
+        <div class="dashboard-fields">
+          <label>Target tháng (triệu)<input name="store_target" data-numeric="decimal" inputmode="decimal"></label>
+          <label>Kỳ vọng tháng (%)<input name="expectedPercent" value="120" data-numeric="decimal" inputmode="decimal"></label>
+          <label>Trọng số ngày thường<input name="weekdayWeight" value="147" data-numeric="decimal" inputmode="decimal"></label>
+          <label>Trọng số T7 và CN<input name="weekendWeight" value="214" data-numeric="decimal" inputmode="decimal"></label>
+        </div>
+        <p class="status" data-target-preview aria-live="polite"></p>
+      </fieldset>
+      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => kind !== 'store' || key !== 'target').map(([key, label]) => `<label>${kind === 'realtime' && key === 'target' ? 'Target ngày ghi đè (triệu)' : label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
       <fieldset data-template="store"><legend>Mục tiêu</legend>
         <div class="dashboard-fields">
           <label><input type="checkbox" name="showDay"> Hiện mục tiêu ngày</label>
           <label><input type="checkbox" name="showWeek"> Hiện mục tiêu tuần</label>
-          <label>Doanh thu mục tiêu ngày (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
+          <label>Doanh thu mục tiêu ngày ghi đè (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
           <label>Ngày bắt đầu tuần<input name="weekStart" placeholder="dd/mm/yyyy" inputmode="numeric" maxlength="10"></label>
           <label>Mục tiêu doanh thu tuần<input name="weekGoal"></label>
           <label>Doanh thu bình quân/ngày<input name="weekDaily"></label>
@@ -58,6 +67,7 @@
   const numericKeys = new Set(['revenue','target','projected','deferred','installmentRate','bill','attachment','actual','rate']);
   const normalizeName = name => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
   const pct = value => Number.isFinite(value) ? value / 100 : null;
+  const roundAmount = value => Number.isFinite(value) ? Number(value.toFixed(2)) : null;
   let cloudOverview = false;
   attachCalendar(field('weekStart'), 'ngày bắt đầu tuần');
 
@@ -94,6 +104,8 @@
     for (const section of panel.querySelectorAll('[data-template]')) section.hidden = section.dataset.template !== choice.value;
     panel.querySelector('[data-editor=people]').hidden = choice.value === 'realtime';
     panel.querySelector('[data-editor=categories]').hidden = choice.value === 'people';
+    panel.querySelector('[data-target-settings]').hidden = choice.value === 'people';
+    showTargetAllocation();
     canvas.hidden = true;
   }
   choice.addEventListener('change', updateType);
@@ -102,13 +114,45 @@
   function capture() {
     return { chosen: choice.value, people: rows('people'), categories: rows('categories'), detail: rows('detail'),
       store: readTotals('store'), realtime: readTotals('realtime'),
-      goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek'].map(key => [
+      goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
         key, field(key).type === 'checkbox' ? field(key).checked : field(key).value,
       ])) };
   }
   function readTotals(kind) {
     return Object.fromEntries(Object.keys(totals[kind]).map(key => [key, parseReportNumber(field(`${kind}_${key}`).value)]));
   }
+
+  function targetAllocation(target, goals, date) {
+    if (!date || !Number.isFinite(target) || target <= 0) return null;
+    const expected = parseReportNumber(goals.expectedPercent ?? '120');
+    const weekdayWeight = parseReportNumber(goals.weekdayWeight ?? '147');
+    const weekendWeight = parseReportNumber(goals.weekendWeight ?? '214');
+    if (![expected, weekdayWeight, weekendWeight].every(value => Number.isFinite(value) && value > 0)) return null;
+    const [year, month, day] = date.split('-').map(Number);
+    const days = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const firstDay = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
+    const isWeekend = index => [0, 6].includes((firstDay + index - 1) % 7);
+    const weekendDays = Array.from({ length: days }, (_, index) => index + 1).filter(isWeekend).length;
+    const weekdayDays = days - weekendDays;
+    const expectedTotal = target * expected / 100;
+    const base = expectedTotal / (weekdayDays * weekdayWeight + weekendDays * weekendWeight);
+    const weekday = base * weekdayWeight;
+    const weekend = base * weekendWeight;
+    const amount = isWeekend(day) ? weekend : weekday;
+    return { weekday, weekend, amount };
+  }
+
+  function showTargetAllocation() {
+    const settings = Object.fromEntries(['expectedPercent', 'weekdayWeight', 'weekendWeight'].map(key => [key, field(key).value]));
+    const allocation = targetAllocation(parseReportNumber(field('store_target').value), settings, readReportDate());
+    const preview = panel.querySelector('[data-target-preview]');
+    const fmt = value => formatInputNumber(Number(value.toFixed(2)));
+    preview.textContent = allocation
+      ? `Ngày thường ${fmt(allocation.weekday)} tr · T7 và CN ${fmt(allocation.weekend)} tr · Target ngày chốt ${fmt(allocation.amount)} tr`
+      : 'Nhập target tháng, kỳ vọng và trọng số hợp lệ để tính target ngày.';
+  }
+  form.addEventListener('input', showTargetAllocation);
+  $('reportDateInput').addEventListener('input', showTargetAllocation);
   function restore(snapshot) {
     for (const kind of ['people','categories','detail']) {
       tbody(kind).replaceChildren();
@@ -259,6 +303,7 @@
   function buildReport(snapshot, date) {
     const type = snapshot.chosen;
     const people = [...snapshot.people].sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
+    const allocation = targetAllocation(snapshot.store.target, snapshot.goals, date);
     const names = new Map(people.map(person => [person.id, person.name]));
     if (type === 'people') {
       return people.map((person, index) => ({
@@ -276,9 +321,10 @@
     }
     if (type === 'realtime') {
       const totals = snapshot.realtime;
+      const target = totals.target ?? allocation?.amount;
       return [{ name: titles.realtime, blocks: [
         section('Doanh thu realtime', ['Doanh thu QĐ', 'Target ngày', 'Doanh thu dự kiến', '% HT dự kiến', 'Tỷ trọng trả chậm'],
-          [[totals.actual, totals.target, totals.forecast, divide(totals.forecast, totals.target), pct(totals.installment)]], [3, 4]),
+          [[totals.actual, roundAmount(target), totals.forecast, divide(totals.forecast, target), pct(totals.installment)]], [3, 4]),
         section('Khai thác ngành hàng từng nhân viên', ['User', 'Nhân viên', 'Ngành hàng', 'Doanh thu NH lũy kế', 'Doanh thu dự kiến'],
           snapshot.detail.filter(row => row.basis !== 'monthly').map(row => [row.id, names.get(row.id), row.name, row.actual,
             Number.isFinite(row.target) && Number.isFinite(row.projected) ? row.target * row.projected / 100 : null])),
@@ -301,8 +347,8 @@
         snapshot.categories.map(row => [row.name, row.unit, row.target, row.actual, pct(row.rate)]), [4]),
     ];
     if (goal.showDay) {
-      const amount = parseReportNumber(goal.dayGoal);
-      blocks.push(section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[amount, Number.isFinite(amount) ? amount * 0.35 : null]]));
+      const amount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
+      blocks.push(section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[roundAmount(amount), Number.isFinite(amount) ? roundAmount(amount * 0.35) : null]]));
       blocks.push(section('Mục tiêu ngày theo ngành hàng', ['Ngành hàng', 'Đơn vị', 'Target ngày'],
         snapshot.categories.map(row => [row.name, row.unit, row.target])));
     }
