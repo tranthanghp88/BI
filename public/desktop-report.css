@@ -38,3 +38,10 @@
 .dashboard-hint { color: #44536a; font-size: 13px; margin: 0 0 10px; }
 .dashboard-add { margin-top: 10px; }
 .dashboard .scope-check { display: flex; align-items: baseline; gap: 6px; color: #8b4d00; }
+.dashboard .overview-choice { display: grid; gap: 6px; max-width: 330px; }
+.dashboard fieldset, .dashboard [data-editor] { min-width: 0; border: 1px solid #dce3ea; border-radius: 8px; padding: 12px; }
+.dashboard legend, .dashboard [data-editor] summary { color: #243d58; font-weight: 600; }
+.dashboard [data-editor] summary { cursor: pointer; }
+.dashboard [data-editor] .table-scroll { margin: 8px 0; }
+.dashboard [data-editor] textarea { min-width: 180px; }
+.dashboard [data-editor] input[data-key=name] { min-width: 160px; }

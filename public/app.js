@@ -455,8 +455,8 @@ function updateScanSummary() {
 
 function renderFileList() {
   const list = $('scanFiles');
-  $('fileList').textContent = files.length ? (list ? `Xem ${files.length} ảnh KPI đã chọn`
-    : `${files.length} ảnh: ${files.map(file => file.name).join(', ')}`) : 'Chưa chọn ảnh KPI';
+  $('fileList').textContent = files.length ? (list ? `Xem ${files.length} ảnh đã chọn`
+    : `${files.length} ảnh: ${files.map(file => file.name).join(', ')}`) : 'Chưa chọn ảnh';
   if (!list) return;
   list.replaceChildren();
   files.forEach((file, index) => {
@@ -491,7 +491,7 @@ function addImages(incoming) {
     if (file.size > 12 * 1024 * 1024) return setStatus(`Ảnh ${file.name} vượt quá 12 MB.`, true);
     next.set(key(file), file);
   }
-  if (next.size > MAX_SCAN_IMAGES) return setStatus(`Bạn có thể quét tối đa ${MAX_SCAN_IMAGES} ảnh KPI mỗi lần.`, true);
+  if (next.size > MAX_SCAN_IMAGES) return setStatus(`Bạn có thể quét tối đa ${MAX_SCAN_IMAGES} ảnh mỗi lần.`, true);
   files = [...next.values()];
   renderFileList();
   $('scanBtn').disabled = !files.length;

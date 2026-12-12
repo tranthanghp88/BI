@@ -3,6 +3,7 @@ const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileName
 const { createWorkbook, createDashboardWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
+const { readOverviewImage } = require('./overview-ocr');
 
 let workerPromise;
 let scanQueue = Promise.resolve();
@@ -122,6 +123,23 @@ async function scanRevenue(file, mode) {
 
 const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 globalThis.BIWeb = {
+  scanOverview(file) { return enqueueScan(async () => {
+    const bitmap = await createImageBitmap(file);
+    try {
+      const ocr = await worker();
+      await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+      return await readOverviewImage(ocr, { image: file, width: bitmap.width, height: bitmap.height,
+        refineCrop: (box, native) => nameCrop(bitmap, box, native),
+        crop(box, scale) {
+          const canvas = document.createElement('canvas');
+          canvas.width = box.width * scale;
+          canvas.height = box.height * scale;
+          canvas.getContext('2d').drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+          return canvas;
+        },
+      });
+    } finally { bitmap.close(); }
+  }); },
   scan(files) { return enqueueScan(() => scan(files)); },
   scanRevenue(file, mode) { return enqueueScan(() => scanRevenue(file, mode)); },
   async exportDashboard(input) { return new Blob([await createDashboardWorkbook(input)], { type: excelMime }); },

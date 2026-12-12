@@ -71,8 +71,9 @@ function parseRealtimeCategories(tsv, width, includePosition = false) {
     const before = anchors[index - 1]?.top ?? anchor.top - width * 0.085;
     const after = anchors[index + 1]?.top ?? anchor.top + width * 0.085;
     const parts = lines.filter(line => line.top >= (before + anchor.top) / 2 && line.top < (after + anchor.top) / 2);
-    const rawName = parts.filter(line => line.left > width * 0.065 && line.right <= width * 0.39 &&
-      /\p{L}/u.test(line.text)).map(line => line.text).join(' ');
+    const labels = parts.filter(line => line.left > width * 0.065 && line.right <= width * 0.39 && /\p{L}/u.test(line.text));
+    const idLine = labels.find(line => /^i?d\s*:\s*\d{4,7}$/i.test(line.text));
+    const rawName = labels.filter(line => line !== idLine).map(line => line.text).join(' ');
     let name = cleanMobileHeading(rawName.replace(/^(?:fr|wf|wr|ñ)\s+(?=tivi)/i, ''));
     if (normalize(name) === 'bao hiem tong') name = 'Bảo hiểm tổng';
     if (/^tablet & di[eé]n thoai android$/.test(normalize(name))) name = 'Tablet & Điện thoại Android';
@@ -85,14 +86,18 @@ function parseRealtimeCategories(tsv, width, includePosition = false) {
     const rate = sameLine(0.73, 0.86, parsePercent);
     if (dailyTarget === null && rate === null) continue;
     const row = { name, actual: sameLine(0.42, 0.56, parseNumber), target: dailyTarget, rate, unit: /\bSL\b/i.test(rawName) ? 'SL' : 'triệu' };
-    if (includePosition) row.top = anchor.top;
+    if (includePosition) {
+      row.top = anchor.top;
+      if (idLine) row.employeeId = idLine.text.replace(/\D/g, '');
+      else if (/^[\p{L}\d]+_[\p{L}\d]+_/u.test(rawName)) row.shop = true;
+    }
     rows.push(row);
   }
   if (!rows.length) throw new Error('Không đọc được các dòng trong bảng ngành hàng realtime.');
   return rows;
 }
 
-async function readRealtimeCategories(ocr, tsv, width, height, crop) {
+async function readRealtimeCategories(ocr, tsv, width, height, crop, withDetail = false) {
   const rows = parseRealtimeCategories(tsv, width, true);
   for (const row of rows) {
     for (const [key, start, end] of [['actual', 0.39, 0.557], ['target', 0.56, 0.726]]) {
@@ -105,7 +110,21 @@ async function readRealtimeCategories(ocr, tsv, width, height, crop) {
     }
     delete row.top;
   }
-  return rows;
+  const categories = [];
+  const detail = { categories: [], employees: [], records: [] };
+  let category;
+  for (const { employeeId, shop, ...row } of rows) {
+    if (employeeId) {
+      if (!category) continue;
+      if (!detail.employees.some(employee => employee.id === employeeId)) detail.employees.push({ id: employeeId, name: row.name });
+      detail.records.push({ categoryId: category.id, employeeId, target: row.target, actual: row.actual, projected: null });
+    } else if (!shop) {
+      categories.push(row);
+      category = { id: row.name.toLocaleLowerCase('vi'), label: row.name };
+      detail.categories.push(category);
+    }
+  }
+  return withDetail ? { rows: categories, detail } : categories;
 }
 
 module.exports = { parseRevenueCards, parseRealtimeCards, parseRealtimeCategories, readRealtimeCategories };

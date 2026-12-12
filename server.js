@@ -4,6 +4,7 @@ const path = require('node:path');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./src/parser');
 const { cloudConfig } = require('./src/cloud-config');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./src/revenue-ocr');
+const { readOverviewImage } = require('./src/overview-ocr');
 
 const ROOT = __dirname;
 const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 32187 : 3000);
@@ -137,6 +138,16 @@ async function recognizeRevenue(image, mode) {
   const worker = await getWorker();
   const { PSM } = require('tesseract.js');
   await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+  if (mode === 'overview') {
+    const crop = (box, scale) => sharp(upright).extract(box).resize({ width: box.width * scale }).png().toBuffer();
+    return readOverviewImage(worker, { image: upright, width, height, crop,
+      refineCrop: (box, native) => {
+        const part = sharp(upright).extract(box);
+        return (native === true ? part : part.resize({ width: box.width * (native === 'id' ? 5 : 4) })
+          .grayscale().threshold(native === 'id' ? 205 : 175)).png().toBuffer();
+      },
+    });
+  }
   if (mode === 'categories') {
     const { data } = await worker.recognize(upright, {}, { tsv: true });
     return readRealtimeCategories(worker, data.tsv, width, height,
