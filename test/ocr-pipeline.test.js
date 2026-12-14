@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseObserved, validateRow, classify, safeThresholds } = require('../src/ocr-validator');
-const { filterGray, estimateSkew } = require('../src/ocr-preprocessor');
+const { filterGray, estimateSkew, decimalFromGray } = require('../src/ocr-preprocessor');
 const { rereadCell } = require('../src/ocr-pipeline');
 const { verifyCell } = require('../src/ai-verification');
 
@@ -28,6 +28,18 @@ test('filters only the working image and skips deskew on empty input', () => {
   assert.equal(data[1110], 60);
   assert.equal(clean[1110], 0);
   assert.equal(estimateSkew(data, 120, 24), 0);
+});
+
+test('recovers a lost decimal only when the original pixels show a fractional separator', () => {
+  const width = 24, height = 14;
+  const gray = new Uint8Array(width * height).fill(255);
+  for (const left of [1, 6, 13, 18]) {
+    for (let y = 3; y < 11; y++) gray.fill(65, y * width + left, y * width + left + 3);
+  }
+  gray[10 * width + 10] = 65;
+  assert.equal(decimalFromGray(gray, width, height, '7182'), 71.82);
+  gray[10 * width + 10] = 255;
+  assert.equal(decimalFromGray(gray, width, height, '7182'), null);
 });
 
 test('uses only the provided cell for OCR and keeps unavailable confidence null', async () => {

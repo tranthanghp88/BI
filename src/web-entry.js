@@ -4,7 +4,7 @@ const { createWorkbook, createDashboardWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
 const { runOverviewPipeline, rereadCell } = require('./ocr-pipeline');
-const { grayscale, estimateSkew, filterGray } = require('./ocr-preprocessor');
+const { grayscale, estimateSkew, filterGray, decimalFromGray } = require('./ocr-preprocessor');
 const { parseObserved, safeThresholds } = require('./ocr-validator');
 
 let workerPromise;
@@ -34,39 +34,6 @@ function nameCrop(bitmap, box, nativeSize) {
   }
   context.putImageData(pixels, 0, 0);
   return canvas;
-}
-
-function decimalFromPixels(canvas, digits) {
-  const { width, height } = canvas;
-  const { data } = canvas.getContext('2d').getImageData(0, 0, width, height);
-  const positions = [175, 185, 195].map(threshold => {
-    const runs = [];
-    for (let x = 0; x < width; x++) {
-      let top = height, bottom = -1;
-      for (let y = 0; y < height; y++) {
-        const i = (y * width + x) * 4;
-        if (data[i] * 0.2126 + data[i + 1] * 0.7152 + data[i + 2] * 0.0722 >= threshold) continue;
-        top = Math.min(top, y);
-        bottom = y;
-      }
-      if (bottom < 0) continue;
-      const last = runs.at(-1);
-      if (last?.right === x - 1) {
-        last.right = x;
-        last.top = Math.min(last.top, top);
-        last.bottom = Math.max(last.bottom, bottom);
-      } else runs.push({ left: x, right: x, top, bottom });
-    }
-    if (runs.length !== digits.length + 1) return -1;
-    const cap = Math.min(...runs.map(run => run.top));
-    const baseline = Math.max(...runs.map(run => run.bottom));
-    if (baseline - cap < 5) return -1;
-    const isDot = run => run.right - run.left <= 1 && run.bottom - run.top <= 2 && run.top >= baseline - 2;
-    const index = runs.findIndex(isDot);
-    return index >= 1 && index < digits.length && runs.filter(isDot).length === 1 ? index : -1;
-  });
-  const dot = positions.find(index => index >= 1 && positions.filter(position => position === index).length >= 2);
-  return dot === undefined || digits.length - dot > 2 ? null : Number(digits.slice(0, dot) + '.' + digits.slice(dot));
 }
 
 function overviewInput(bitmap, file) {
@@ -105,7 +72,11 @@ function overviewInput(bitmap, file) {
   }
   return { image: file, width: bitmap.width, height: bitmap.height, crop, preprocess,
     refineCrop: (box, native) => nameCrop(bitmap, box, native),
-    inspectDecimal: (box, digits) => decimalFromPixels(crop(box, 1), digits) };
+    inspectDecimal(box, digits) {
+      const canvas = crop(box, 1);
+      const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+      return decimalFromGray(grayscale(pixels.data), canvas.width, canvas.height, digits);
+    } };
 }
 
 function worker() {

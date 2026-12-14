@@ -56,4 +56,35 @@ function filterGray(gray, width, height, variant) {
   });
 }
 
-module.exports = { grayscale, estimateSkew, filterGray };
+function decimalFromGray(gray, width, height, digits) {
+  if (!/^\d{3,}$/.test(digits)) return null;
+  const positions = [175, 185, 195].map(threshold => {
+    const runs = [];
+    for (let x = 0; x < width; x++) {
+      let top = height, bottom = -1;
+      for (let y = 0; y < height; y++) {
+        if (gray[y * width + x] >= threshold) continue;
+        top = Math.min(top, y);
+        bottom = y;
+      }
+      if (bottom < 0) continue;
+      const last = runs.at(-1);
+      if (last?.right === x - 1) {
+        last.right = x;
+        last.top = Math.min(last.top, top);
+        last.bottom = Math.max(last.bottom, bottom);
+      } else runs.push({ left: x, right: x, top, bottom });
+    }
+    if (runs.length !== digits.length + 1) return -1;
+    const cap = Math.min(...runs.map(run => run.top));
+    const baseline = Math.max(...runs.map(run => run.bottom));
+    if (baseline - cap < 5) return -1;
+    const isDot = run => run.right - run.left <= 1 && run.bottom - run.top <= 2 && run.top >= baseline - 2;
+    const index = runs.findIndex(isDot);
+    return index >= 1 && index < digits.length && runs.filter(isDot).length === 1 ? index : -1;
+  });
+  const dot = positions.find(index => index >= 1 && positions.filter(position => position === index).length >= 2);
+  return dot === undefined || digits.length - dot > 2 ? null : Number(digits.slice(0, dot) + '.' + digits.slice(dot));
+}
+
+module.exports = { grayscale, estimateSkew, filterGray, decimalFromGray };

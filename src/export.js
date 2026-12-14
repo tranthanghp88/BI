@@ -174,7 +174,11 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
     const dateCell = sheet.getCell(2, lastCol - 1);
     dateCell.value = reportDateValue(date);
     dateCell.numFmt = '"Ngày chốt: "dd/mm/yyyy';
-    function writeBlock(block, top, start, spans = block.headers.map(() => 1)) {
+    function personalBorders(cell, { left, right, top, bottom }) {
+      const edge = strong => ({ style: strong ? 'medium' : 'thin', color: { argb: strong ? 'FF325985' : 'FFD1DEEC' } });
+      cell.border = { left: edge(left), right: edge(right), top: edge(top), bottom: edge(bottom) };
+    }
+    function writeBlock(block, top, start, spans = block.headers.map(() => 1), { first = false, last = false } = {}) {
       const { title: section, headers, rows, percentages = [] } = block;
       if (!Array.isArray(headers) || !Array.isArray(rows) || headers.length < 1 || headers.length > (matrix ? 16384 : 12)) {
         throw new Error('Cột hoặc dòng báo cáo không hợp lệ.');
@@ -184,9 +188,21 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         if (span > 1) sheet.mergeCells(top, start, top, start + span - 1);
         const heading = sheet.getCell(top++, start);
         heading.value = section;
-        styleCell(heading, { fill: '083A8D', color: personal ? 'FFDF69' : 'FFFFFF', bold: true, align: 'left' });
+        styleCell(heading, {
+          fill: personal && !first ? 'DBE9F9' : '083A8D', color: personal ? first ? 'FFDF69' : '173C6B' : 'FFFFFF',
+          size: first ? 15 : 11, bold: true, align: 'left',
+        });
+        if (personal) {
+          const headingRow = sheet.getRow(heading.row);
+          const lines = Math.max(1, Math.ceil(String(section).length / 70));
+          headingRow.height = Math.max(headingRow.height || 0, first ? 9 + lines * 20 : 23);
+          personalBorders(heading, { left: true, right: true, top: first });
+        }
       }
-      for (const [index, values] of [headers, ...rows].entries()) {
+      const showHeaders = !personal || headers.length !== 1;
+      const data = showHeaders ? [headers, ...rows] : rows;
+      for (const [index, values] of data.entries()) {
+        const header = showHeaders && index === 0;
         const row = sheet.getRow(top + index);
         let column = start;
         headers.forEach((label, offset) => {
@@ -198,12 +214,13 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           const numeric = typeof cell.value === 'number';
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.00%'
             : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
-          const projected = index && numeric && ['% dự kiến','% HT target ngày','% HT ngày'].includes(label);
+          const projected = !header && numeric && ['% dự kiến','% HT target ngày','% HT ngày'].includes(label);
           styleCell(cell, {
-            fill: matrix && offset === 1 ? 'D4ECAA' : !index ? 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
+            fill: !showHeaders ? 'FFF2C6' : matrix && offset === 1 ? 'D4ECAA' : header ? personal ? 'FBEFC7' : 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
             color: projected ? value >= 1 ? '08783F' : 'BD2130' : '181818',
-            bold: !index || Boolean(projected), align: numeric ? 'right' : 'left',
+            bold: header || projected, align: numeric ? 'right' : 'left',
           });
+          if (personal) personalBorders(cell, { left: offset === 0, right: offset === headers.length - 1, bottom: last && index === data.length - 1 });
           if (personal || matrix) {
             const chars = Math.max(8, (matrix && offset === 1 ? 33 : spans[offset] * 13) - 2);
             const lines = typeof value === 'string' ? value.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / chars)), 0) : 1;
@@ -211,23 +228,25 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           }
         });
       }
-      return top + rows.length + 2;
+      return top + data.length + (personal ? 0 : 1);
     }
     let top = 4;
     if (personal) {
       for (let i = 0; i < cards.length; i += 3) {
         let bottom = top;
-        cards.slice(i, i + 3).forEach((card, col) => {
+        cards.slice(i, i + 3).forEach(({ blocks }, col) => {
           let next = top;
-          for (const block of card.blocks) {
+          for (const [index, block] of blocks.entries()) {
             const spans = block.headers.length === 4 ? [3, 1, 1, 2] : block.headers.length === 1 ? [7] : undefined;
-            next = writeBlock(block, next, 1 + col * 8, spans);
+            next = writeBlock(block, next, 1 + col * 8, spans, { first: index === 0, last: index === blocks.length - 1 });
           }
           bottom = Math.max(bottom, next);
         });
-        top = bottom;
+        sheet.getRow(bottom).height = 14;
+        top = bottom + 1;
       }
-      for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col % 8 === 0 ? 3 : 14;
+      sheet.views = [{ state: 'frozen', ySplit: 3, showGridLines: false }];
+      for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col % 8 === 0 ? 4 : 14;
     } else if (matrix) {
       for (const [index, person] of headings.entries()) {
         const col = 3 + index * 3;

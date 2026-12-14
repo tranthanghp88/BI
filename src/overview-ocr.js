@@ -44,7 +44,7 @@ function profileRevenue(text) {
   return value && (/[.,]/.test(value) || value === '0') ? Number(value.replace(',', '.')) : null;
 }
 
-async function profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal) {
+async function profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal, preprocess) {
   // Require the MT label and a visible decimal to avoid accepting the adjacent
   // company average or a value whose decimal point was lost during OCR.
   const read = text => {
@@ -63,6 +63,15 @@ async function profileTarget(lines, width, height, ocr, crop, refineCrop, inspec
     const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
     const value = read(data.text) ?? read(label.text);
     if (value !== null) return value;
+    const joined = /^MT\s*(\d{3,})\s*(?:tr)?\s*$/i.exec(label.text)?.[1] ||
+      /\bMT\s*(\d{3,})\s*tr\b/i.exec(data.text)?.[1];
+    if (joined && preprocess) {
+      const { data: retry } = await ocr.recognize(await preprocess(box, 'contrast'), {
+        tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,',
+      });
+      const amount = retry.text.trim();
+      if (/^\d+[.,]\d{1,2}$/.test(amount) && amount.replace(/[.,]/g, '') === joined) return parseNumber(amount);
+    }
   }
   const top = Math.round(width * 0.428);
   if (top >= height) return null;
@@ -88,44 +97,117 @@ async function profileTarget(lines, width, height, ocr, crop, refineCrop, inspec
   return whole && amount === whole && inspectDecimal ? inspectDecimal(amountBox, whole) : null;
 }
 
-async function employeeRows(lines, width, ocr, crop) {
+async function employeeRows(lines, width, height, ocr, crop) {
   const installment = lines.find(line => normalize(line.text).includes('ty trong tra cham') && line.left > width * 0.35);
   if (installment) {
-    return lines.filter(line => line.top > installment.top + width * 0.095 && line.left > width * 0.50 &&
+    const rows = lines.filter(line => line.top > installment.top + width * 0.095 && line.left > width * 0.50 &&
       line.right <= Math.min(width * 0.86, installment.right + width * 0.04) &&
       Number.isFinite(parsePercent(line.text))).flatMap(rate => {
       const names = lines.filter(line => line.left < width * 0.13 && line.right <= width * 0.43 &&
         Math.abs(line.top - rate.top) < width * 0.025 && /\p{L}/u.test(line.text));
       return names.length === 1 ? [{ name: names[0].text, installmentRate: parsePercent(rate.text) }] : [];
     });
+    return { rows };
   }
   const heading = lines.find(line => /^nhan vien\b/.test(normalize(line.text)) && line.left < width * 0.20);
   if (!heading) return null;
-  const deferredHeading = lines.filter(line => /^gop(?: q[dbo])?$/.test(normalize(line.text)) &&
-    line.left > width * 0.35 && line.left < width * 0.83 &&
-    Math.abs(line.top - heading.top) < width * 0.085).sort((a, b) => a.left - b.left)[0];
-  if (!deferredHeading) return null;
-  const columnEnd = deferredHeading.right + width * 0.05;
-  const ids = lines.filter(line => line.top > heading.top && line.left < width * 0.26 && /^i?d\s*:\s*\d{4,7}$/i.test(line.text));
+  const headers = lines.filter(line => line.left > width * 0.265 && line.right < width * 0.98 &&
+    Math.abs(line.top - heading.top) < width * 0.095);
+  const deferredHeading = headers.find(line => /^(?:dt tra )?gop q[dbop]$/.test(normalize(line.text)));
+  const center = line => (line.left + line.right) / 2;
+  const revenueHeading = headers.find(line => /^doanh thu q[dbop]$/.test(normalize(line.text)));
+  const revenueLabel = headers.find(line => /^doanh(?: thu)?$/.test(normalize(line.text)));
+  const revenueSecondLine = revenueLabel && headers.find(line => line.top > revenueLabel.top &&
+    line.top - revenueLabel.top < width * 0.049 && Math.abs(center(line) - center(revenueLabel)) < width * 0.035 &&
+    (/^doanh thu$/.test(normalize(revenueLabel.text)) ? /^q[dbop]$/ : /^thu q[dbop]$/).test(normalize(line.text)));
+  const revenue = revenueHeading || (revenueSecondLine && { ...revenueLabel, bottom: revenueSecondLine.bottom });
+  const measures = [];
+  if (revenue) {
+    const x = center(revenue);
+    measures.push({ key: 'revenue', left: Math.round(x - width * 0.073), right: Math.min(width, Math.round(x + width * 0.073)) });
+  }
+  if (deferredHeading) measures.push({ key: 'deferred', left: Math.round(deferredHeading.left - width * 0.035),
+    right: Math.min(width, Math.round(deferredHeading.right + width * 0.019)) });
+  if (!measures.length) return null;
+  const idsFrom = source => source.flatMap(line => {
+    if (line.top <= heading.top || line.left >= width * 0.26) return [];
+    const inline = /^i?d\s*[:.;]?\s*(\d{4,7})$/i.exec(line.text)?.[1];
+    if (inline) return [{ ...line, id: inline }];
+    if (!/^i?d\s*[:.;]?$/i.test(line.text)) return [];
+    const adjacent = source.find(candidate => candidate.left >= line.right && candidate.left - line.right < width * 0.035 &&
+      Math.abs(candidate.top - line.top) < width * 0.012 && /^\d{4,7}$/.test(candidate.text));
+    return adjacent ? [{ ...line, id: adjacent.text }] : [];
+  });
+  const pageFooter = line => /^(\d+) (\d+) tong (\d+) dong$/.exec(normalize(line.text));
+  const footer = lines.find(line => line.top > heading.top && pageFooter(line));
+  const [, first, last, total] = footer ? pageFooter(footer).map(Number) : [];
+  const pageSize = footer ? last - first + 1 : 0;
+  const headerBottom = Math.max(heading.bottom, revenue?.bottom ?? 0, deferredHeading?.bottom ?? 0);
+  let identityLines = lines;
+  let ids = idsFrom(lines);
+  if (!ids.length || ids.length < pageSize) {
+    const left = Math.round(width * 0.064), top = Math.round(headerBottom + width * 0.035);
+    const box = { left, top, width: Math.round(width * 0.245), height: Math.min(height, footer?.top ?? height) - top };
+    if (box.height > 0) {
+      const scale = box.width * box.height * 9 <= 2500000 ? 3 : 2;
+      const { data } = await ocr.recognize(await crop(box, scale), { tessedit_pageseg_mode: '6' }, { tsv: true });
+      const column = linesFromTsv(data.tsv || '').map(line => ({ ...line,
+        left: left + line.left / scale, right: left + line.right / scale,
+        top: Math.round(top + line.top / scale), bottom: Math.round(top + line.bottom / scale),
+      }));
+      const recovered = idsFrom(column);
+      if (recovered.length > ids.length) {
+        identityLines = column;
+        ids = recovered;
+      }
+    }
+  }
+  const staffNameLines = (source, start, end) => source.filter(line => line.top > start && line.top < end &&
+    line.left > width * 0.012 && line.right < width * 0.31 && /\p{L}{2}.*[\p{L}\p{M}]/u.test(line.text));
+  const staffName = parts => parts.map(line => line.text.replace(/^[+\s]+/, '')).join(' ');
+  const marks = text => (text.normalize('NFD').match(/\p{M}/gu) || []).length;
   const rows = [];
   for (const [index, id] of ids.entries()) {
-    const start = Math.max(ids[index - 1]?.top ?? heading.top, id.top - width * 0.11);
+    const start = Math.max(ids[index - 1]?.bottom ?? headerBottom, id.top - width * 0.112);
     const nearby = lines.filter(line => line.top > start && line.top < id.top);
-    const name = nearby.filter(line => line.left > width * 0.01 && line.right < width * 0.302 && /\p{L}/u.test(line.text))
-      .map(line => line.text.replace(/^[+\s]+/, '')).join(' ');
-    if (!name) continue;
-    let deferred = nearby.filter(line => line.left >= deferredHeading.left - width * 0.02 && line.right < columnEnd)
-      .map(line => parseNumber(line.text)).find(Number.isFinite) ?? null;
-    if (deferred === null) {
-      const left = Math.round(deferredHeading.left - width * 0.02);
-      const top = Math.round(id.top - width * 0.039);
-      const box = { left, top, width: Math.round(columnEnd) - left, height: Math.round(width * 0.041) };
-      const { data } = await ocr.recognize(await crop(box, 3), { tessedit_pageseg_mode: '7' });
-      deferred = parseNumber(data.text);
+    const original = staffName(staffNameLines(nearby, start, id.top));
+    const confirmedLines = staffNameLines(identityLines, start, id.top);
+    const confirmed = staffName(confirmedLines);
+    let name = confirmed;
+    if (confirmed && original !== confirmed && normalize(original) === normalize(confirmed)) {
+      if (marks(original) > marks(name)) name = original;
+      const top = Math.max(start, confirmedLines[0].top - 5);
+      const left = Math.round(width * 0.075);
+      const box = { left, top, width: Math.round(width * 0.23), height: id.top - top };
+      const { data } = await ocr.recognize(await crop(box, 2), { tessedit_pageseg_mode: confirmedLines.length > 1 ? '6' : '7' });
+      const focused = data.text.trim().replace(/\s+/g, ' ');
+      if (normalize(focused) === normalize(name) && marks(focused) >= marks(name)) name = focused;
     }
-    rows.push({ id: id.text.replace(/\D/g, ''), name, deferred });
+    if (!name) continue;
+    const top = Math.max(start, Math.round(id.top - width * 0.051));
+    const person = { id: id.id, name };
+    for (const { key, left, right } of measures) {
+      const box = { left, top, width: right - left, height: Math.min(height, id.top + Math.round(width * 0.007)) - top };
+      const source = nearby.find(line => line.top >= top && line.left >= left && line.right <= right && parseNumber(line.text) !== null);
+      if (source) {
+        person[key] = parseNumber(source.text);
+        person.ocrEvidence ||= {};
+        person.ocrEvidence[key] = { raw: source.text, confidence: source.confidence, box };
+        continue;
+      }
+      person.ocrEvidence ||= {};
+      person.ocrEvidence[key] = { box };
+      const { data } = await ocr.recognize(await crop(box, 3), {
+        tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,-',
+      }, { text: true, tsv: true });
+      person[key] = parseNumber(data.text);
+      if (person[key] !== null) rememberCell(person, key, box, data);
+    }
+    rows.push(person);
   }
-  return rows;
+  const source = { rows, employeeRevenueColumn: Boolean(revenue) };
+  if (deferredHeading) source.installmentColumn = { rowCount: Math.max(ids.length, pageSize), totalRows: total ?? null };
+  return source;
 }
 
 async function verifyExportedEmployeeIds(detail, width, height, ocr, crop) {
@@ -153,7 +235,7 @@ async function verifyExportedEmployeeIds(detail, width, height, ocr, crop) {
   detail.employees = detail.employees.filter(employee => !conflicts.has(employee.id) || retained.has(employee.id));
 }
 
-async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal, onSource }) {
+async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal, preprocess, onSource }) {
   const result = await ocr.recognize(image, {}, { tsv: true, text: true });
   const lines = linesFromTsv(result.data.tsv);
   onSource?.(lines);
@@ -302,14 +384,14 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       employee[key] = parse(data.text);
       if (employee[key] != null) rememberCell(employee, key, box, data);
     }
-    employee.target = await profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal);
+    employee.target = await profileTarget(lines, width, height, ocr, crop, refineCrop, inspectDecimal, preprocess);
     const missing = Object.entries({ revenue: 'doanh thu QĐ', projected: '% dự kiến', target: 'target cá nhân',
       bill: 'lượt bill', attachment: '% bán kèm' }).filter(([key]) => employee[key] == null).map(([, label]) => label);
     return { kind: 'people', rows: [employee], profile: true,
       warning: missing.length ? `Cần kiểm tra ${employee.name} (${missing.join(', ')})` : '' };
   }
-  const staff = await employeeRows(lines, width, ocr, crop);
-  if (staff?.length) return { kind: 'people', rows: staff };
+  const staff = await employeeRows(lines, width, height, ocr, crop);
+  if (staff?.rows.length) return { kind: 'people', ...staff };
   if (lines.some(line => normalize(line.text) === 'chuong trinh')) {
     if (/target\s+ngay/.test(text) || lines.some(line => normalize(line.text) === 'ngay' && line.left > width * 0.55 && line.left < width * 0.72)) {
       const categoryData = await readRealtimeCategories(ocr, result.data.tsv, width, height, box => crop(box, 3), true);

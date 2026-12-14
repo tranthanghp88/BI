@@ -10,7 +10,7 @@ const fields = {
   profit: ['left', /ht\s*lnq[dđ]/],
   loan: ['right', /dt quy doi.*vay/],
   forecastRate: ['right', /ht target dt/],
-  ssg: ['right', /\bssg\b/],
+  ssg: ['right', /\bssg(?=\b|\s*lu\s*y\s*ke|\s*hom\s*nay)/],
   installment: ['right', /ty trong tr/],
   ebill: ['right', /ty\s*le\s*e\s*bill/],
 };

@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRevenueCards, parseRealtimeCards } = require('../src/revenue-ocr');
+const { readOverviewImage } = require('../src/overview-ocr');
 const { parseExportedCompetition, parseNumber, parsePercent } = require('../src/parser');
 
 test('handles observed decimal commas without dropping decimal digits or accepting malformed grouping', () => {
@@ -43,6 +44,7 @@ test('reads both revenue columns, distinguishes forecast percent, and preserves 
     values: { actual: 1006, forecast: 4600, growth3m: -4.8, forecastRate: 121.2, target: 3796, ssg: 33.9, ebill: 2.4, progress: '6/31' },
     companyScope: true,
   });
+  assert.equal(parseRevenueCards(left, right.replace('SSG liyké\n+33.9%', 'ở SSGlũykế\n+65.4%')).values.ssg, 65.4);
 });
 
 test('reads daily realtime cards and leaves unavailable installment share blank', () => {
@@ -61,4 +63,29 @@ test('reads daily realtime cards and leaves unavailable installment share blank'
   assert.equal(blankPreserved.loan, undefined);
   assert.equal(blankPreserved.installment, 19.25);
   assert.throws(() => parseRealtimeCards(left.replace('dự kiến ngày', 'dự kiến'), right), /ảnh doanh thu realtime/);
+});
+
+test('reads the Doanh thu QĐ column separately from loan and installment amounts', async () => {
+  const lines = [
+    [62, 150, 806, 'NHÂN VIÊN /'], [299, 89, 830, 'DOANH'], [298, 91, 856, 'THU QÐ'],
+    [434, 73, 816, 'DT QĐ'], [430, 82, 842, 'KHOẢN'], [450, 44, 866, 'VAY'],
+    [674, 82, 828, 'DT TRẢ'], [672, 89, 855, 'GÓP QĐ'],
+    [74, 149, 930, 'Nguyễn Văn An'], [355, 40, 952, '590'], [505, 12, 952, '0'], [724, 39, 952, '393'],
+    [73, 94, 970, 'id: 66794'], [450, 232, 1050, '1-1 / Tổng 1 dòng'],
+  ];
+  const scan = async includeRevenue => {
+    const words = includeRevenue ? lines : lines.filter((_, index) => index !== 1 && index !== 2);
+    const tsv = words.map(([left, width, top, text], index) =>
+      [5, 1, index + 1, 1, 1, 1, left, top, width, 18, 98, text].join('\t')).join('\n');
+    const ocr = { recognize: async () => ({ data: { tsv, text: words.map(row => row[3]).join('\n') } }) };
+    return readOverviewImage(ocr, { width: 868, height: 1200 });
+  };
+  const full = await scan(true);
+  assert.equal(full.employeeRevenueColumn, true);
+  assert.equal(full.rows[0].revenue, 590);
+  assert.equal(full.rows[0].deferred, 393);
+  const cropped = await scan(false);
+  assert.equal(cropped.employeeRevenueColumn, false);
+  assert.equal(cropped.rows[0].revenue, undefined);
+  assert.equal(cropped.rows[0].deferred, 393);
 });

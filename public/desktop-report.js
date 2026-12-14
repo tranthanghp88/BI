@@ -10,6 +10,7 @@
     store: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target tháng (triệu)', forecast: 'Doanh thu dự kiến (triệu)', forecastRate: '% HT dự kiến', ssg: 'SSG lũy kế (%)', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', conversion: 'TLPVTC (%)', profit: '% HT LNQĐ', ebill: '% E bill' },
     realtime: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target ngày (triệu)', forecast: 'Doanh thu dự kiến ngày (triệu)', completion: '% HT target ngày theo ảnh', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', ssg: 'SSG hôm nay (%)' },
   };
+  const hiddenStoreMetrics = new Set(['growth3m','conversion','profit','ebill']);
   const shop = $('shopInput');
   shop.maxLength = 100;
   const scanCard = $('dropzone').closest('section');
@@ -53,19 +54,23 @@
       <fieldset data-target-settings><legend>Phân bổ target theo ngày</legend>
         <div class="dashboard-fields">
           <label>Target tháng (triệu)<input name="store_target" data-numeric="decimal" inputmode="decimal"></label>
-          <label>Kỳ vọng tháng (%)<input name="expectedPercent" value="120" data-numeric="decimal" inputmode="decimal"></label>
-          <label>Trọng số ngày thường<input name="weekdayWeight" value="147" data-numeric="decimal" inputmode="decimal"></label>
-          <label>Trọng số T7 và CN<input name="weekendWeight" value="214" data-numeric="decimal" inputmode="decimal"></label>
+          <label data-day-allocation>Kỳ vọng tháng (%)<input name="expectedPercent" value="120" data-numeric="decimal" inputmode="decimal"></label>
+          <label data-day-allocation>Trọng số ngày thường<input name="weekdayWeight" value="147" data-numeric="decimal" inputmode="decimal"></label>
+          <label data-day-allocation>Trọng số T7 và CN<input name="weekendWeight" value="214" data-numeric="decimal" inputmode="decimal"></label>
         </div>
-        <p class="status" data-target-preview aria-live="polite"></p>
+        <p class="status" data-target-preview data-day-allocation aria-live="polite"></p>
       </fieldset>
-      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => kind !== 'store' || key !== 'target').map(([key, label]) => `<label>${kind === 'realtime' && key === 'target' ? 'Target ngày ghi đè (triệu)' : label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
+      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => kind !== 'store' || key !== 'target').map(([key, label]) => `<label${kind === 'store' && hiddenStoreMetrics.has(key) ? ' hidden' : ''}>${kind === 'realtime' && key === 'target' ? 'Target ngày ghi đè (triệu)' : label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
       <fieldset data-template="realtime"><legend>Thời điểm lấy số</legend><label>Giờ cập nhật<input type="time" name="realtimeTime"></label></fieldset>
       <fieldset data-template="store"><legend>Mục tiêu</legend>
         <div class="dashboard-fields">
           <label><input type="checkbox" name="showDay"> Hiện mục tiêu ngày</label>
           <label><input type="checkbox" name="showWeek"> Hiện mục tiêu tuần</label>
-          <label>Doanh thu mục tiêu ngày ghi đè (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
+        </div>
+        <div class="dashboard-fields" data-goal-fields="day" hidden>
+          <label>Doanh thu mục tiêu ngày (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
+        </div>
+        <div class="dashboard-fields" data-goal-fields="week" hidden>
           <label>Ngày bắt đầu tuần<input name="weekStart" placeholder="dd/mm/yyyy" inputmode="numeric" maxlength="10"></label>
           <label>Mục tiêu doanh thu tuần<input name="weekGoal"></label>
           <label>Doanh thu bình quân/ngày<input name="weekDaily"></label>
@@ -73,13 +78,25 @@
       </fieldset>
       ${Object.entries(columns).map(([kind, labels]) => `
         <details data-editor="${kind}"><summary>${{people:'Số liệu nhân viên và nhận xét',categories:'Ngành hàng siêu thị theo ngày',monthly:'Ngành hàng siêu thị lũy kế',detail:'Thi đua theo từng nhân viên'}[kind]}</summary>
-          <div class="table-scroll"><table><thead><tr>${Object.values(labels).map(label => `<th scope="col">${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
+          <div class="table-scroll"><table><thead><tr>${Object.entries(labels).map(([key, label]) => `<th scope="col"${kind === 'monthly' && key === 'unit' ? ' hidden' : ''}>${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
           <button type="button" class="button secondary" data-add="${kind}">Thêm dòng</button>
         </details>`).join('')}
-      <details data-people-only>
+      <details data-people-only data-guest-categories>
         <summary>Quản lý Ngành hàng</summary>
         <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Nhóm thi đua</th><th scope="col">Hiện trong báo cáo</th></tr></thead>
         <tbody data-competition-list></tbody></table></div>
+      </details>
+      <details data-roster hidden>
+        <summary>Danh sách nhân viên và ngành hàng hiển thị</summary>
+        <label><input type="checkbox" name="useRoster"> Lọc theo danh sách nhập tay</label>
+        <label>Danh sách NV · mỗi dòng mã NV | họ tên
+          <textarea name="rosterText" rows="5" placeholder="62117 | Trần Văn Thắng"></textarea>
+        </label>
+        <fieldset><legend>Danh sách NH</legend>
+          <div data-roster-categories></div>
+        </fieldset>
+        <button type="button" class="button secondary" data-save-roster>Lưu danh sách</button>
+        <p role="status" data-roster-status></p>
       </details>
       <label class="overview-choice" data-people-only>Mẫu ảnh
         <select name="peopleLayout"><option value="personal">KPI cá nhân</option><option value="matrix">Theo dõi thi đua ngành hàng</option></select>
@@ -94,6 +111,7 @@
   panel.querySelector('.action-buttons').append($('saveHistoryBtn'));
   const form = panel.querySelector('form');
   const field = name => form.elements.namedItem(name);
+  const dayGoal = field('dayGoal');
   const choice = panel.querySelector('#overviewType');
   const canvas = panel.querySelector('canvas');
   const tbody = kind => panel.querySelector(`[data-rows="${kind}"]`);
@@ -105,6 +123,104 @@
   let cloudOverview = false;
   const competition = panel.querySelector('[data-competition-list]');
   let categoryAliases = {};
+  const rosterStorage = 'bi-manual-roster-v2:';
+  let rosterOwner = null;
+  let roster = [];
+  let rosterCategories = [];
+  let rosterEnabled = false;
+  const rosterCategoryList = panel.querySelector('[data-roster-categories]');
+  function addRosterCategory(item = {}, after) {
+    const row = document.createElement('div');
+    row.className = 'roster-category-row';
+    const name = document.createElement('input');
+    name.value = item.name || '';
+    name.placeholder = 'Tên ngành hàng';
+    name.setAttribute('aria-label', 'Tên ngành hàng nhập tay');
+    const group = document.createElement('select');
+    group.setAttribute('aria-label', 'Nhóm thi đua');
+    group.add(new Option('Thường', 'regular'));
+    group.add(new Option('Vượt trội', 'advanced'));
+    group.value = item.group || 'regular';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.className = 'roster-remove';
+    remove.setAttribute('aria-label', 'Bỏ ngành hàng');
+    remove.onclick = () => {
+      row.remove();
+      if (!rosterCategoryList.children.length) addRosterCategory().focus();
+    };
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.textContent = '+';
+    add.className = 'roster-add';
+    add.setAttribute('aria-label', 'Thêm ngành hàng');
+    add.onclick = () => addRosterCategory({}, row).focus();
+    row.append(name, group, add, remove);
+    if (after) after.after(row);
+    else rosterCategoryList.append(row);
+    return name;
+  }
+  document.addEventListener('bi:account-changed', event => {
+    if (event.detail === rosterOwner) return;
+    rosterOwner = event.detail;
+    roster = [];
+    rosterCategories = [];
+    rosterEnabled = false;
+    if (rosterOwner) try {
+      const saved = JSON.parse(localStorage.getItem(rosterStorage + rosterOwner) || 'null');
+      if (Array.isArray(saved?.rows) && Array.isArray(saved?.categories)) {
+        roster = saved.rows;
+        rosterCategories = saved.categories;
+        rosterEnabled = saved.enabled === true;
+      }
+    } catch {}
+    panel.querySelector('[data-roster]').hidden = !rosterOwner;
+    field('useRoster').checked = rosterEnabled;
+    field('rosterText').value = roster.map(person => `${person.id} | ${person.name}`).join('\n');
+    rosterCategoryList.replaceChildren();
+    if (rosterOwner) {
+      for (const item of rosterCategories) addRosterCategory(item);
+      if (!rosterCategories.length) addRosterCategory();
+    }
+    panel.querySelector('[data-roster-status]').textContent = '';
+    updateType();
+  });
+  panel.querySelector('[data-save-roster]').onclick = () => {
+    if (!rosterOwner) return;
+    const status = panel.querySelector('[data-roster-status]');
+    const input = field('rosterText').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    const entries = [];
+    const ids = new Set();
+    for (const [index, line] of input.entries()) {
+      const parts = line.split('|').map(part => part.trim());
+      const [id, name] = parts;
+      if (parts.length !== 2 || !/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(id) || !name || ids.has(id.toLowerCase())) {
+        status.textContent = `Dòng ${index + 1} cần mã NV duy nhất và họ tên.`;
+        return;
+      }
+      ids.add(id.toLowerCase());
+      entries.push({ id, name });
+    }
+    const categories = Array.from(rosterCategoryList.children, row => ({
+      name: row.querySelector('input').value.trim(), group: row.querySelector('select').value,
+    })).filter(item => item.name);
+    if (new Set(categories.map(item => normalizeName(item.name))).size !== categories.length) {
+      status.textContent = 'Danh sách NH có tên bị trùng.';
+      return;
+    }
+    if (field('useRoster').checked && (!entries.length || !categories.length)) {
+      status.textContent = 'Nhập ít nhất một nhân viên và một ngành hàng để bật bộ lọc.';
+      return;
+    }
+    roster = entries;
+    rosterCategories = categories;
+    rosterEnabled = field('useRoster').checked;
+    try { localStorage.setItem(rosterStorage + rosterOwner, JSON.stringify({ rows: roster, categories: rosterCategories, enabled: rosterEnabled })); }
+    catch { status.textContent = 'Đã áp dụng trong phiên này. Thiết bị chưa lưu được danh sách.'; canvas.hidden = true; return; }
+    canvas.hidden = true;
+    status.textContent = rosterEnabled ? `Đã bật bộ lọc cho ${roster.length} nhân viên.` : 'Đã lưu danh sách. Bộ lọc đang tắt.';
+  };
   const categoryLists = ['categories', 'monthlyCategories', 'detail'];
   function renameCategory(snapshot, previous, name) {
     const key = normalizeName(previous), next = normalizeName(name);
@@ -182,6 +298,7 @@
 
   function addRow(kind, item = {}) {
     const row = tbody(kind).insertRow();
+    if (kind === 'people' && item.revenueFromTable) row.dataset.revenueFromTable = 'true';
     for (const [key, label] of Object.entries(columns[kind])) {
       const input = document.createElement(key === 'basis' ? 'select' : key === 'note' ? 'textarea' : 'input');
       input.dataset.key = key;
@@ -198,7 +315,9 @@
         input.value = item[key] || '';
         if (key === 'name') input.defaultValue = input.value;
       }
-      row.insertCell().append(input);
+      const cell = row.insertCell();
+      cell.hidden = kind === 'monthly' && key === 'unit';
+      cell.append(input);
     }
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -211,17 +330,23 @@
     row.insertCell().append(remove);
   }
   function rows(kind) {
-    return Array.from(tbody(kind).rows, row => Object.fromEntries(Array.from(row.querySelectorAll('[data-key]'), input => [
-      input.dataset.key, input.dataset.numeric ? parseReportNumber(input.value) : input.value.trim(),
-    ]))).filter(row => Object.entries(row).some(([key, value]) => key !== 'basis' && value !== '' && value !== null));
+    return Array.from(tbody(kind).rows, row => {
+      const values = Object.fromEntries(Array.from(row.querySelectorAll('[data-key]'), input => [
+        input.dataset.key, input.dataset.numeric ? parseReportNumber(input.value) : input.value.trim(),
+      ]));
+      if (row.dataset.revenueFromTable && Number.isFinite(values.revenue)) values.revenueFromTable = true;
+      return values;
+    }).filter(row => Object.entries(row).some(([key, value]) => key !== 'basis' && value !== '' && value !== null));
   }
   function updateType() {
     for (const section of panel.querySelectorAll('[data-template]')) section.hidden = section.dataset.template !== choice.value;
     panel.querySelector('[data-editor=people]').hidden = choice.value === 'realtime';
-    panel.querySelector('[data-editor=categories]').hidden = choice.value === 'people';
+    panel.querySelector('[data-editor=categories]').hidden = choice.value !== 'realtime';
     panel.querySelector('[data-editor=monthly]').hidden = choice.value === 'realtime';
     panel.querySelector('[data-target-settings]').hidden = choice.value === 'people';
     for (const element of panel.querySelectorAll('[data-people-only]')) element.hidden = choice.value !== 'people';
+    panel.querySelector('[data-guest-categories]').hidden = Boolean(rosterOwner) || choice.value !== 'people';
+    updateGoalFields();
     showTargetAllocation();
     canvas.hidden = true;
   }
@@ -229,6 +354,9 @@
   updateType();
   showCompetition(capture());
   field('peopleLayout').addEventListener('change', () => { canvas.hidden = true; });
+  tbody('people').addEventListener('input', event => {
+    if (event.target.dataset.key === 'revenue') delete event.target.closest('tr').dataset.revenueFromTable;
+  });
   form.addEventListener('change', event => {
     if (event.target.matches('[data-key=name]') && event.target.closest('[data-rows]:not([data-rows=people])')) {
       const previous = event.target.defaultValue;
@@ -249,7 +377,7 @@
       monthlyCategories: rows('monthly'),
       store: readTotals('store'), realtime: { ...readTotals('realtime'), time: field('realtimeTime').value },
       goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
-        key, field(key).type === 'checkbox' ? field(key).checked : field(key).value,
+        key, key === 'dayGoal' && dayGoal.dataset.automatic ? '' : field(key).type === 'checkbox' ? field(key).checked : field(key).value,
       ])) };
   }
   function readTotals(kind) {
@@ -276,14 +404,40 @@
     return { weekday, weekend, amount };
   }
 
-  function showTargetAllocation() {
+  function updateGoalFields() {
+    for (const [mode, name] of [['day','showDay'], ['week','showWeek']]) {
+      const group = panel.querySelector(`[data-goal-fields="${mode}"]`);
+      group.hidden = !field(name).checked;
+      for (const control of group.querySelectorAll('input, button')) control.disabled = group.hidden;
+    }
+    const weekly = choice.value === 'store' && field('showWeek').checked;
+    for (const element of panel.querySelectorAll('[data-day-allocation]')) {
+      element.hidden = weekly;
+      const control = element.querySelector('input');
+      if (control) control.disabled = weekly;
+    }
+  }
+
+  function showTargetAllocation(event) {
     const settings = Object.fromEntries(['expectedPercent', 'weekdayWeight', 'weekendWeight'].map(key => [key, field(key).value]));
     const allocation = targetAllocation(parseReportNumber(field('store_target').value), settings, readReportDate());
     const preview = panel.querySelector('[data-target-preview]');
     const fmt = value => formatInputNumber(Number(value.toFixed(2)));
+    if (event?.target !== dayGoal && (!dayGoal.value.trim() || dayGoal.dataset.automatic)) {
+      dayGoal.value = allocation ? fmt(allocation.amount) : '';
+      dayGoal.dataset.automatic = 'true';
+    }
     preview.textContent = allocation
       ? `Ngày thường ${fmt(allocation.weekday)} tr · T7 và CN ${fmt(allocation.weekend)} tr · Target ngày chốt ${fmt(allocation.amount)} tr`
       : 'Nhập target tháng, kỳ vọng và trọng số hợp lệ để tính target ngày.';
+  }
+  dayGoal.addEventListener('input', () => { delete dayGoal.dataset.automatic; });
+  dayGoal.addEventListener('change', () => showTargetAllocation());
+  for (const [name, other] of [['showDay','showWeek'], ['showWeek','showDay']]) {
+    field(name).addEventListener('change', () => {
+      if (field(name).checked) field(other).checked = false;
+      updateGoalFields();
+    });
   }
   form.addEventListener('input', showTargetAllocation);
   $('reportDateInput').addEventListener('input', showTargetAllocation);
@@ -304,6 +458,9 @@
       if (input?.type === 'checkbox') input.checked = value;
       else if (input) input.value = value;
     }
+    dayGoal.value = snapshot.goals?.dayGoal ?? '';
+    delete dayGoal.dataset.automatic;
+    if (field('showDay').checked) field('showWeek').checked = false;
     if (Object.hasOwn(titles, snapshot.chosen)) choice.value = snapshot.chosen;
     showCompetition(snapshot);
     updateType();
@@ -314,17 +471,23 @@
     if (result.kind === 'store' || result.kind === 'realtime') {
       const editable = { ...result.values };
       if (result.kind === 'realtime') delete editable.target;
+      else delete editable.loan;
       if (result.kind === 'realtime' && result.sourceTime) editable.time = result.sourceTime;
       Object.assign(snapshot[result.kind], editable);
       return;
     }
     if (result.kind === 'people') for (const incoming of result.rows) {
+      const tableRevenue = result.employeeRevenueColumn && Number.isFinite(incoming.revenue);
       const byName = snapshot.people.filter(person => normalizeName(person.name) === normalizeName(incoming.name));
       const row = (incoming.id && snapshot.people.find(person => person.id === incoming.id)) ||
         (byName.length === 1 && (!incoming.id || !byName[0].id || incoming.id === byName[0].id) ? byName[0] : null);
-      if (!row) snapshot.people.push(incoming);
-      else for (const [key, value] of Object.entries(incoming)) {
-        if (value == null || value === '') continue;
+      if (!row) {
+        snapshot.people.push(tableRevenue ? { ...incoming, revenueFromTable: true } : incoming);
+        continue;
+      }
+      if (tableRevenue) row.revenueFromTable = true;
+      for (const [key, value] of Object.entries(incoming)) {
+        if (value == null || value === '' || (key === 'revenue' && row.revenueFromTable && !tableRevenue)) continue;
         if (key !== 'name' || !row.name || result.profile && incoming.id === row.id) row[key] = value;
         else if (normalizeName(row.name) === normalizeName(value)) {
           const incomingWords = value.split(/\s+/);
@@ -358,7 +521,7 @@
         else snapshot.detail.push(row);
       }
       if (result.kind === 'detail') for (const category of categories) {
-        const total = { name: labelOf(category.label), target: category.shopTarget,
+        const total = { name: labelOf(category.label), target: category.shopTarget ?? (category.shopTop == null ? category.target : null),
           actual: category.shopActual, projected: category.shopProjected,
           unit: category.unit === 'quantity' ? 'SL' : category.unit === 'revenue' ? 'triệu' : undefined };
         snapshot.monthlyCategories ||= [];
@@ -410,12 +573,30 @@
 
   $('scanBtn').removeEventListener('click', scan);
   function applyScannedResults(results) {
-    if (!results.length) return;
+    if (!results.length) return '';
     const current = capture();
     for (const result of results) merge(result, current);
+    const source = results.filter(result => result.installmentColumn);
+    let warning = '';
+    if (source.length) {
+      const amounts = new Map();
+      const expected = new Set(source.map(result => result.installmentColumn.totalRows).filter(Number.isFinite));
+      let complete = source.every(result => result.rows.length === result.installmentColumn.rowCount);
+      for (const { rows } of source) for (const { id, deferred } of rows) {
+        if (!id || !Number.isFinite(deferred) || (amounts.has(id) && amounts.get(id) !== deferred)) complete = false;
+        else amounts.set(id, deferred);
+      }
+      if (complete && amounts.size && (!expected.size || expected.size === 1 && expected.has(amounts.size))) {
+        current.store.loan = roundAmount([...amounts.values()].reduce((sum, amount) => sum + amount, 0));
+      } else warning = 'Chưa đủ số liệu cột DT Trả góp QĐ để cập nhật DT QĐ khoản vay.';
+    }
     restore(current);
+    if (current.chosen !== 'realtime' && results.some(result => result.kind === 'people' || result.detail?.employees.length)) {
+      panel.querySelector('[data-editor="people"]').open = true;
+    }
     hasOverview = true;
     cloudOverview = false;
+    return warning;
   }
   $('scanBtn').addEventListener('click', async () => {
     if (!files.length || scanning) return;
@@ -448,7 +629,7 @@
         }
       }
       const imported = BIOcrReview.importAutomatically(staged);
-      applyScannedResults(imported.results);
+      const loanWarning = applyScannedResults(imported.results);
       diagnostics.onclick = () => BIOcrReview.downloadDiagnostics(imported.batch, { selected: batch.length, read });
       diagnostics.hidden = false;
       reviewLastScan.onclick = () => BIOcrReview.open(staged, results => {
@@ -457,7 +638,7 @@
       }, capture().people, { selected: batch.length, read });
       reviewLastScan.hidden = staged.length === 0;
       const conflicting = imported.batch.reduce((count, item) => count + item.cells.filter(cell => cell.conflict).length, 0);
-      const issues = [...failures, ...warnings];
+      const issues = [...failures, ...warnings, ...(loanWarning ? [loanWarning] : [])];
       if (conflicting) issues.push(`${conflicting} ô mâu thuẫn cần sửa trong bảng`);
       setStatus(`Đã đọc ${read}/${batch.length} ảnh.${imported.results.length ? ' Đã điền số liệu vào bảng.' : ''}${issues.length ? ' ' + issues.join(' · ') : ''}`, Boolean(issues.length));
       if (imported.results.length) document.dispatchEvent(new Event('bi:scan-complete'));
@@ -473,7 +654,7 @@
   const rank = value => Number.isFinite(value) ? value : -Infinity;
 
   function employeeReports(snapshot, people) {
-    const labels = categoryNames(snapshot);
+    const labels = snapshot.manualCategoryNames || categoryNames(snapshot);
     const details = new Map(snapshot.detail.filter(row => row.basis === 'monthly')
       .map(row => [`${row.id}:${normalizeName(row.name)}`, row]));
     const shops = new Map((snapshot.monthlyCategories || []).map(row => [normalizeName(row.name), row]));
@@ -511,9 +692,24 @@
     for (const list of categoryLists) {
       snapshot[list] = (snapshot[list] || []).filter(row => !hidden.has(normalizeName(row.name)));
     }
+    if (rosterEnabled) {
+      const allowedIds = new Set(roster.map(person => person.id.toLowerCase()));
+      const permitted = new Set(rosterCategories.map(item => normalizeName(item.name)));
+      snapshot.manualCategoryNames = rosterCategories.filter(item => !hidden.has(normalizeName(item.name))).map(item => item.name);
+      snapshot.categoryGroups = Object.fromEntries(rosterCategories.map(item => [normalizeName(item.name), item.group]));
+      const existing = new Map(snapshot.people.map(person => [person.id.toLowerCase(), person]));
+      snapshot.people = roster.map(person => {
+        const scanned = existing.get(person.id.toLowerCase());
+        return { ...scanned, id: scanned?.id || person.id, name: person.name };
+      });
+      snapshot.detail = snapshot.detail.filter(row => allowedIds.has(row.id.toLowerCase()) && permitted.has(normalizeName(row.name)));
+      for (const list of ['categories','monthlyCategories']) {
+        snapshot[list] = snapshot[list].filter(row => permitted.has(normalizeName(row.name)));
+      }
+    }
     const type = snapshot.chosen;
-    const people = snapshot.people.filter(person => isStaff(person.id))
-      .sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
+    const people = snapshot.people.filter(person => isStaff(person.id));
+    if (!rosterEnabled) people.sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
     const allocation = targetAllocation(snapshot.store.target, snapshot.goals, date);
     const names = new Map(people.map(person => [person.id, person.name]));
     if (type === 'people') return employeeReports(snapshot, people);
@@ -541,8 +737,7 @@
     const blocks = [
       section('Doanh thu lũy kế', ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'],
         [[v.actual, v.loan, v.target, v.forecast, pct(v.forecastRate)]], [4]),
-      section('Hiệu quả kinh doanh', ['TT vs TB 3 tháng', 'SSG lũy kế', 'Tỷ trọng trả chậm', 'TLPVTC', '% HT LNQĐ', '% E bill'],
-        [[pct(v.growth3m), pct(v.ssg), pct(v.installment), pct(v.conversion), pct(v.profit), pct(v.ebill)]], [0,1,2,3,4,5]),
+      section('Hiệu quả kinh doanh', ['SSG lũy kế', 'Tỷ trọng trả chậm'], [[pct(v.ssg), pct(v.installment)]], [0, 1]),
       section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH đạt / không đạt'],
         people.map((person, index) => {
           const relevant = snapshot.detail.filter(row => person.id && row.id === person.id && Number.isFinite(row.projected));
@@ -551,14 +746,17 @@
           return [index + 1, person.id, person.name, person.revenue, person.deferred,
             measured.length ? `${achieved} / ${measured.length - achieved}` : null];
         })),
-      section('Ngành hàng siêu thị lũy kế', ['Ngành hàng', 'Đơn vị', 'Target tháng', 'Lũy kế', '% dự kiến'],
-        (snapshot.monthlyCategories || []).map(row => [row.name, row.unit, row.target, row.actual, pct(row.projected)]), [4]),
+      section('Ngành hàng siêu thị lũy kế', ['Ngành hàng', 'Target tháng', 'Lũy kế', '% dự kiến'],
+        (snapshot.monthlyCategories || []).map(row => [row.name, row.target, row.actual, pct(row.projected)]), [3]),
     ];
     if (goal.showDay) {
       const amount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
       blocks.push(section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[roundAmount(amount), Number.isFinite(amount) ? roundAmount(amount * 0.35) : null]]));
-      blocks.push(section('Mục tiêu ngày theo ngành hàng', ['Ngành hàng', 'Đơn vị', 'Target ngày'],
-        snapshot.categories.map(row => [row.name, row.unit, row.target])));
+      const [year, month] = date.split('-').map(Number);
+      const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+      const categoryGoals = (snapshot.monthlyCategories || []).filter(row => Number.isFinite(row.target));
+      if (categoryGoals.length) blocks.push(section('Mục tiêu ngày theo ngành hàng', ['Ngành hàng', 'Target NH/ngày'],
+        categoryGoals.map(row => [row.name, roundAmount(row.target / daysInMonth)])));
     }
     if (goal.showWeek && (goal.weekGoal.trim() || goal.weekDaily.trim())) {
       const start = parseReportDate(goal.weekStart);
@@ -607,13 +805,23 @@
       context.textBaseline = 'top';
       context.fillText(value, x, top);
     });
-    function wrap(value, limit, size) {
-      context.font = `${size}px Segoe UI, sans-serif`;
+    function wrap(value, limit, size, bold = false) {
+      context.font = `${bold ? 700 : 400} ${size}px Segoe UI, sans-serif`;
       return String(value).split('\n').flatMap(paragraph => {
         const pieces = [''];
         for (const char of paragraph) {
           const last = pieces.length - 1;
-          if (pieces[last] && context.measureText(pieces[last] + char).width > limit) pieces.push('');
+          if (pieces[last] && context.measureText(pieces[last] + char).width > limit) {
+            if (personal && char === ' ') {
+              pieces.push('');
+              continue;
+            }
+            const space = personal ? pieces[last].trimEnd().lastIndexOf(' ') : -1;
+            if (space > 0 && !pieces[last].endsWith(' ')) {
+              pieces.push(pieces[last].slice(space + 1));
+              pieces[last] = pieces[last].slice(0, space);
+            } else pieces.push('');
+          }
           pieces[pieces.length - 1] += char;
         }
         return pieces;
@@ -628,60 +836,76 @@
       paint('#083a8d', left, y, blockWidth, 31);
       write(block.title, left + 10, y + 4, '#fff', 17, true);
       y += 31;
-      const widths = personal && block.headers.length === 4
-        ? [0.40, 0.19, 0.19, 0.22].map(ratio => blockWidth * ratio) : undefined;
-      drawRows(block, left, blockWidth, widths);
+      drawRows(block, left, blockWidth);
       y += 13;
     }
-    function drawRows(block, left, blockWidth, widths = block.headers.map(() => blockWidth / block.headers.length)) {
+    function drawRows(block, left, blockWidth, widths = block.headers.map(() => blockWidth / block.headers.length), showHeaders = true) {
       let next = left;
       const starts = widths.map(colWidth => { const offset = next; next += colWidth; return offset; });
       const data = block.rows.length ? block.rows : [Array.from({ length: block.headers.length }, (_, i) => i === 0 ? 'Chưa có dữ liệu' : '')];
-      [block.headers, ...data].forEach((row, index) => {
-        const lines = row.map((value, col) => wrap(Number.isFinite(value)
-          ? block.percentages.includes(col) ? formatInputNumber(Number((value * 100).toFixed(2))) + '%' : formatInputNumber(value)
-          : value || '—', widths[col] - 20, 15));
+      const rows = showHeaders ? [block.headers, ...data] : data;
+      rows.forEach((row, index) => {
+        const header = showHeaders && index === 0;
+        const projected = col => !header && Number.isFinite(row[col]) &&
+          ['% dự kiến','% HT target ngày','% HT ngày'].includes(block.headers[col]);
+        const lines = row.map((value, col) => {
+          const label = Number.isFinite(value)
+            ? block.percentages.includes(col) ? formatInputNumber(Number((value * 100).toFixed(2))) + '%' : formatInputNumber(value)
+            : value || '—';
+          return wrap(label, widths[col] - 20, personal && header ? 14 : 15, personal && (header || projected(col)));
+        });
         const height = 12 + Math.max(...lines.map(cell => cell.length)) * 20;
-        const fill = personal && block.headers.length === 1 ? '#fff2c6' : index === 0 ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc';
+        const fill = !showHeaders ? '#fff2c6' : header ? personal ? '#fbefc7' : '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc';
         paint(fill, left, y, blockWidth, height);
         lines.forEach((cell, col) => {
-          const projected = index > 0 && Number.isFinite(row[col]) &&
-            ['% dự kiến','% HT target ngày','% HT ngày'].includes(block.headers[col]);
-          const color = projected ? row[col] >= 1 ? '#08783f' : '#bd2130' : '#122849';
+          const highlight = projected(col);
+          const color = highlight ? row[col] >= 1 ? '#08783f' : '#bd2130' : '#122849';
           if (matrix && col === 1) paint('#d4ecaa', starts[col], y, widths[col], height);
-          if (matrix) paint('#a8b6c8', starts[col], y, 1, height);
-          cell.forEach((line, i) => write(line, starts[col] + 10, y + 5 + i * 20, color, index === 0 ? 14 : 15, index === 0 || projected));
-          if (projected && (personal || block.headers[col] === '% HT target ngày')) {
+          if (matrix || personal && col > 0) paint(matrix ? '#a8b6c8' : '#d1deec', starts[col], y, 1, height);
+          cell.forEach((line, i) => write(line, starts[col] + 10, y + 5 + i * 20, color, header ? 14 : 15, header || highlight));
+          if (highlight && (personal || block.headers[col] === '% HT target ngày')) {
             const bar = widths[col] - 20;
             paint('#d7e1ee', starts[col] + 10, y + height - 6, bar, 4);
             paint(color, starts[col] + 10, y + height - 6, bar * Math.min(1, Math.max(0, row[col])), 4);
           }
         });
-        if (matrix) paint('#a8b6c8', left, y + height - 1, blockWidth, 1);
+        if (matrix || personal) paint(matrix ? '#a8b6c8' : '#d1deec', left, y + height - 1, blockWidth, 1);
         y += height;
       });
     }
     if (personal) {
-      const cardWidth = (content - 36) / 3;
+      const gap = 26;
+      const cardWidth = (content - 2 * gap) / 3;
       for (let i = 0; i < report.cards.length; i += 3) {
         const top = y;
         let bottom = top;
         report.cards.slice(i, i + 3).forEach(({ blocks }, col) => {
           y = top;
-          const left = margin + col * (cardWidth + 18);
+          const left = margin + col * (cardWidth + gap);
           for (const [index, block] of blocks.entries()) {
             if (index === 0) {
-              const lines = wrap(block.title, cardWidth - 24, 20);
-              paint('#083a8d', left, y, cardWidth, 14 + lines.length * 24);
-              lines.forEach((line, n) => write(line, left + 10, y + 6 + n * 24, '#ffdf69', 20, true));
-              y += 14 + lines.length * 24;
-              drawRows(block, left, cardWidth);
-              y += 10;
-            } else drawBlock(block, left, cardWidth);
+              const lines = wrap(block.title, cardWidth - 32, 24, true);
+              const headingHeight = 20 + lines.length * 29;
+              paint('#083a8d', left, y, cardWidth, headingHeight);
+              lines.forEach((line, n) => write(line, left + 16, y + 10 + n * 29, '#ffdf69', 24, true));
+              y += headingHeight;
+            } else {
+              paint('#dbe9f9', left, y, cardWidth, 31);
+              write(block.title, left + 10, y + 6, '#173c6b', 16, true);
+              y += 31;
+            }
+            const widths = block.headers.length === 4 ? [3, 1, 1, 2].map(span => cardWidth * span / 7) : undefined;
+            drawRows(block, left, cardWidth, widths, block.headers.length !== 1);
           }
+          const height = y - top;
+          commands.push(() => {
+            context.strokeStyle = '#325985';
+            context.lineWidth = 3;
+            context.strokeRect(left + 1.5, top + 1.5, cardWidth - 3, height - 3);
+          });
           bottom = Math.max(bottom, y);
         });
-        y = bottom + 12;
+        y = bottom + gap;
       }
     } else if (matrix) {
       const names = report.headings.map(name => wrap(name, 276, 17));
@@ -721,7 +945,7 @@
       if (Array.from(form.querySelectorAll('input[data-numeric]')).some(input => !input.closest('[hidden]') && Number.isNaN(parseReportNumber(input.value)))) {
         throw new Error('Kiểm tra ô số. Dùng dấu phẩy cho phần thập phân.');
       }
-      if (snapshot.chosen === 'people' && !snapshot.people.length) throw new Error('Chưa có dữ liệu nhân viên.');
+      if (snapshot.chosen === 'people' && !snapshot.people.length && !rosterEnabled) throw new Error('Chưa có dữ liệu nhân viên.');
       const action = event.submitter?.value;
       if (action === 'excel') downloadBlob(await createExcel(snapshot, name, date), `${titles[snapshot.chosen]} ${name}.xlsx`);
       else {

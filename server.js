@@ -6,7 +6,7 @@ const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileName
 const { cloudConfig } = require('./src/cloud-config');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./src/revenue-ocr');
 const { runOverviewPipeline, rereadCell } = require('./src/ocr-pipeline');
-const { estimateSkew, filterGray } = require('./src/ocr-preprocessor');
+const { estimateSkew, filterGray, decimalFromGray } = require('./src/ocr-preprocessor');
 const { safeThresholds } = require('./src/ocr-validator');
 
 const ROOT = __dirname;
@@ -148,6 +148,10 @@ async function recognizeRevenue(image, mode, options) {
   if (mode === 'overview' || mode === 'cell') {
     const crop = (box, scale) => sharp(upright).extract(box).resize({ width: box.width * scale }).png().toBuffer();
     const input = { image: upright, width, height, crop,
+      async inspectDecimal(box, digits) {
+        const gray = await sharp(upright).extract(box).greyscale().raw().toBuffer();
+        return decimalFromGray(gray, box.width, box.height, digits);
+      },
       refineCrop: (box, native) => {
         const part = sharp(upright).extract(box);
         return (native === true ? part : part.resize({ width: box.width * (native === 'id' ? 5 : 4) })

@@ -1,5 +1,5 @@
 const { readOverviewImage } = require('./overview-ocr');
-const { linesFromTsv } = require('./parser');
+const { linesFromTsv, recordIssues } = require('./parser');
 const { fields, fieldType, parseObserved, validateRow, classify, safeThresholds } = require('./ocr-validator');
 
 const code = /^[a-z0-9][a-z0-9_-]{2,19}$/i;
@@ -116,6 +116,8 @@ function audit(result, lines, width, height, thresholds) {
       add(category, ['detail','categories', i], ['label'], leftLabel(category));
       if (category.shopTop != null) add(category, ['detail','categories', i], ['shopActual','shopTarget','shopProjected'],
         'Siêu thị · ' + category.label, category.shopTop, lane[format]);
+      else if (Number.isFinite(category.target)) add(category, ['detail','categories', i], ['target'],
+        category.label, category.sourceTop, lane[format]);
     });
     if (result.kind === 'detail') for (const category of detail.categories) {
       const rows = detail.records.filter(row => row.categoryId === category.id);
@@ -159,15 +161,23 @@ async function runOverviewPipeline(ocr, input, settings) {
   const candidates = cells.filter(cell => cell.box && ['number','percent'].includes(cell.type) &&
     (cell.value === null || cell.error || (cell.confidence !== null && cell.confidence < thresholds.retry)));
   const exported = result.layout === 'exported-cumulative';
+  const repairedRecords = new Set();
+  const parentFor = cell => cell.path.slice(0, -1).reduce((object, key) => object[key], result);
   const readVisualDecimal = async (cell, reading) => {
     if (!exported || cell.type !== 'number' || !input.inspectDecimal || !/^\d{3,}$/.test(reading?.raw || '')) return reading;
     const value = await input.inspectDecimal(cell.box, reading.raw);
     return Number.isFinite(value) ? { ...reading, value, visualDecimal: true } : reading;
   };
   for (const cell of candidates.slice(0, 14)) {
+    const row = parentFor(cell);
     cell.retry = await rereadCell(ocr, input, cell, 'contrast').catch(() => null);
     cell.retry = await readVisualDecimal(cell, cell.retry);
     if (cell.retry?.value != null && cell.retry.value !== cell.value) {
+      // A reread that only loses punctuation does not disprove an observed decimal.
+      if (Number.isFinite(cell.value) && /[.,]\d/.test(cell.raw || '') &&
+        /^\d+%?$/.test(cell.retry.raw) && cell.retry.raw.replace(/\D/g, '') === cell.raw.replace(/\D/g, '')) continue;
+      if (cell.key === 'completion' && row.target > 0 && Number.isFinite(row.actual) &&
+        !validateRow(row).has('completion') && validateRow({ ...row, completion: cell.retry.value }).has('completion')) continue;
       if (exported) {
         for (const variant of ['gray', 'adaptive']) {
           const reread = await rereadCell(ocr, input, cell, variant).catch(() => null);
@@ -177,19 +187,34 @@ async function runOverviewPipeline(ocr, input, settings) {
           if (!decimalObserved || confirmation?.value !== cell.retry.value) continue;
           if (cell.type === 'number' && !confirmation.visualDecimal && !/\.\d{2}$/.test(confirmation.raw)) continue;
           if (Math.max(cell.retry.confidence ?? 0, confirmation.confidence ?? 0) < thresholds.retry) continue;
-          const target = cell.path.slice(0, -1).reduce((object, key) => object[key], result);
-          target[cell.key] = cell.retry.value;
+          row[cell.key] = cell.retry.value;
           cell.value = cell.retry.value;
           cell.valid = true;
           cell.raw = cell.retry.raw;
           cell.confidence = cell.retry.confidence;
           cell.status = classify(cell, thresholds);
+          if (cell.path[1] === 'records') repairedRecords.add(cell.path[2]);
           break;
         }
         if (cell.retry.value === cell.value) continue;
       }
       cell.conflict = true;
       cell.status = cell.value === null ? 'error' : 'review';
+    }
+  }
+  if (repairedRecords.size) {
+    const byId = new Map(result.detail.categories.map(category => [category.id, category]));
+    for (const index of repairedRecords) {
+      const row = result.detail.records[index];
+      const issues = validateRow(row);
+      const forecastIssue = recordIssues(row, byId.get(row.categoryId)).includes('Kiểm tra số OCR');
+      for (const cell of cells) {
+        if (cell.path[1] !== 'records' || cell.path[2] !== index) continue;
+        if (cell.error === 'Kiểm tra số OCR' || cell.error === 'Thực hiện, target và % hoàn thành chưa khớp') {
+          cell.error = issues.get(cell.key) || (forecastIssue ? 'Kiểm tra số OCR' : '');
+          cell.status = classify(cell, thresholds);
+        }
+      }
     }
   }
   const date = parseObserved(result.detail?.metadata?.capturedAt ||

@@ -94,6 +94,11 @@
     return output;
   }
 
+  function metricKey({ result }, cell) {
+    const metric = cell.key === 'revenue' && result.employeeRevenueColumn ? 'employeeRevenue' : cell.key;
+    return [result.kind, cell.group || cell.row.normalize('NFD').replace(/\p{M}/gu, ''), metric].join('|');
+  }
+
   function importAutomatically(entries) {
     const grouped = new Map();
     const batch = entries.map(({ file, result, index }) => ({
@@ -101,9 +106,9 @@
         ...cell, checked: cell.valid && cell.value != null && cell.status !== 'error' && !cell.conflict,
       })),
     }));
-    for (const { result, cells } of batch) for (const cell of cells) {
+    for (const entry of batch) for (const cell of entry.cells) {
       if (!cell.checked || !['number','percent'].includes(cell.type)) continue;
-      const key = [result.kind, cell.group || cell.row.normalize('NFD').replace(/\p{M}/gu, ''), cell.key].join('|');
+      const key = metricKey(entry, cell);
       if (!grouped.has(key)) grouped.set(key, []);
       grouped.get(key).push(cell);
     }
@@ -204,9 +209,6 @@
       }
     }
     const duplicates = new Map();
-    function metricKey(entry, cell) {
-      return [entry.result.kind, cell.group || cell.row.normalize('NFD').replace(/\p{M}/gu,''), cell.key].join('|');
-    }
     for (const { entry, cell } of all) {
       if (!['number','percent'].includes(cell.type) || cell.value == null) continue;
       const key = metricKey(entry, cell);

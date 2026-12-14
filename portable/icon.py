@@ -2,18 +2,10 @@ import ctypes as ct
 from ctypes import wintypes as wt
 import struct
 from pathlib import Path
-from PIL import Image, ImageDraw
 
 
 def install_icon(executable):
-    image = Image.new('RGBA', (256, 256))
-    draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((5, 5, 250, 250), radius=48, fill='#102337')
-    draw.line((48, 201, 210, 201), fill='#C3D6E7', width=8)
-    for x, y in ((57, 128), (113, 94), (169, 53)):
-        draw.rounded_rectangle((x, y, x + 36, 190), radius=7, fill='#84E3A0')
     icon = Path(__file__).with_name('bi.ico')
-    image.save(icon, sizes=[(16, 16), (32, 32), (48, 48), (256, 256)])
     data = icon.read_bytes()
     count = struct.unpack_from('<H', data, 4)[0]
     dll = ct.WinDLL('kernel32', use_last_error=True)

@@ -37,6 +37,7 @@
   function showAccount(session) {
     const previous = user?.id;
     user = session?.user;
+    document.dispatchEvent(new CustomEvent('bi:account-changed', { detail: user?.id || null }));
     show('loginForm', !user);
     show('logoutBtn', Boolean(user));
     show('historyBtn', Boolean(user));

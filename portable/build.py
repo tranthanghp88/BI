@@ -17,7 +17,8 @@ target = output / 'BI-Suc-khoe-sieu-thi.exe'
 parser = argparse.ArgumentParser()
 parser.add_argument('--reuse', action='store_true')
 parser.add_argument('--name', default='BI-Suc-khoe-sieu-thi-Desktop-History.exe',
-                    choices=['BI-Suc-khoe-sieu-thi-Desktop-History.exe', 'BI-Suc-khoe-sieu-thi-Desktop-KPI.exe'])
+                    choices=['BI-Suc-khoe-sieu-thi-Desktop-History.exe', 'BI-Suc-khoe-sieu-thi-Desktop-KPI.exe',
+                             'BI-Suc-khoe-sieu-thi-Desktop-DanhSach.exe'])
 args = parser.parse_args()
 staged = output / args.name
 
