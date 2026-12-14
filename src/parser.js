@@ -183,6 +183,12 @@ function parseExportedCompetition(lines, width) {
     if (!employees.has(id)) employees.set(id, { id, name });
     const record = { categoryId: current.id, employeeId: id, sourceTop: line.top, idLeft: line.left, issues: [] };
     metrics(line, record);
+    const marker = lines.find(other => other.left >= width * .575 && other.right <= width * .805 &&
+      other.top >= line.top - width * .019 && other.top <= line.top &&
+      parsePercent(other.text) !== null);
+    const completion = marker ? parsePercent(marker.text) : null;
+    if (completion !== null && (!Number.isFinite(record.actual) || !record.target ||
+      Math.abs(completion - record.actual / record.target * 100) <= .6)) record.completion = completion;
     current.hasDetails = true;
     records.push(record);
   }

@@ -78,7 +78,7 @@
         </details>`).join('')}
       <details data-people-only>
         <summary>Quản lý Ngành hàng</summary>
-        <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Nhóm thi đua</th></tr></thead>
+        <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Nhóm thi đua</th><th scope="col">Hiện trong báo cáo</th></tr></thead>
         <tbody data-competition-list></tbody></table></div>
       </details>
       <label class="overview-choice" data-people-only>Mẫu ảnh
@@ -104,6 +104,37 @@
   const isStaff = id => !/^online$/i.test(id || '');
   let cloudOverview = false;
   const competition = panel.querySelector('[data-competition-list]');
+  let categoryAliases = {};
+  const categoryLists = ['categories', 'monthlyCategories', 'detail'];
+  function renameCategory(snapshot, previous, name) {
+    const key = normalizeName(previous), next = normalizeName(name);
+    for (const list of categoryLists) {
+      const rows = snapshot[list] || [];
+      const existing = new Map();
+      const rowKey = row => list === 'detail' ? JSON.stringify([row.id, row.basis]) : '';
+      if (key !== next) for (const row of rows) {
+        if (normalizeName(row.name) === next) existing.set(rowKey(row), row);
+      }
+      snapshot[list] = rows.filter(row => {
+        if (normalizeName(row.name) !== key) return true;
+        row.name = name;
+        const match = existing.get(rowKey(row));
+        if (!match) return true;
+        for (const [field, value] of Object.entries(row)) {
+          if (match[field] == null || match[field] === '') match[field] = value;
+        }
+        return false;
+      });
+    }
+    if (key !== next) {
+      for (const [alias, label] of Object.entries(snapshot.categoryAliases)) {
+        if (normalizeName(label) === key) snapshot.categoryAliases[alias] = name;
+      }
+      snapshot.categoryAliases[key] = name;
+      if (snapshot.categoryGroups[key]) snapshot.categoryGroups[next] = snapshot.categoryGroups[key];
+      snapshot.hiddenCategories = [...new Set(snapshot.hiddenCategories.map(item => item === key ? next : item))];
+    }
+  }
   const categoryGroups = () => Object.fromEntries(Array.from(competition.querySelectorAll('select'), input =>
     [input.dataset.category, input.value]));
   const categoryNames = snapshot => Array.from(new Map(
@@ -115,7 +146,17 @@
     competition.replaceChildren();
     for (const name of categoryNames(snapshot)) {
       const row = competition.insertRow();
-      row.insertCell().textContent = name;
+      const label = document.createElement('input');
+      label.value = name;
+      label.setAttribute('aria-label', `Tên ngành hàng ${name}`);
+      label.addEventListener('change', () => {
+        const next = label.value.trim();
+        if (!next) { label.value = name; return; }
+        const latest = capture();
+        renameCategory(latest, name, next);
+        restore(latest);
+      });
+      row.insertCell().append(label);
       const input = document.createElement('select');
       input.dataset.category = normalizeName(name);
       input.setAttribute('aria-label', `Nhóm thi đua của ${name}`);
@@ -123,6 +164,13 @@
       input.add(new Option('Thi đua vượt trội', 'advanced'));
       input.value = snapshot.categoryGroups?.[input.dataset.category] === 'advanced' ? 'advanced' : 'regular';
       row.insertCell().append(input);
+      const visible = document.createElement('input');
+      visible.type = 'checkbox';
+      visible.dataset.visibleCategory = normalizeName(name);
+      visible.checked = !snapshot.hiddenCategories?.includes(visible.dataset.visibleCategory);
+      visible.setAttribute('aria-label', `Hiện ngành hàng ${name}`);
+      visible.addEventListener('change', () => { canvas.hidden = true; });
+      row.insertCell().append(visible);
     }
     if (!competition.rows.length) {
       const cell = competition.insertRow().insertCell();
@@ -146,7 +194,10 @@
         input.dataset.numeric = 'decimal';
         input.inputMode = 'decimal';
         input.value = formatInputNumber(item[key]);
-      } else input.value = item[key] || '';
+      } else {
+        input.value = item[key] || '';
+        if (key === 'name') input.defaultValue = input.value;
+      }
       row.insertCell().append(input);
     }
     const remove = document.createElement('button');
@@ -179,12 +230,22 @@
   showCompetition(capture());
   field('peopleLayout').addEventListener('change', () => { canvas.hidden = true; });
   form.addEventListener('change', event => {
-    if (event.target.matches('[data-key=name]') && event.target.closest('[data-rows]:not([data-rows=people])')) showCompetition(capture());
+    if (event.target.matches('[data-key=name]') && event.target.closest('[data-rows]:not([data-rows=people])')) {
+      const previous = event.target.defaultValue;
+      const name = event.target.value.trim();
+      if (previous && name && previous !== name) {
+        const snapshot = capture();
+        renameCategory(snapshot, previous, name);
+        restore(snapshot);
+      } else showCompetition(capture());
+    }
   });
   panel.querySelectorAll('[data-add]').forEach(button => button.onclick = () => addRow(button.dataset.add));
   function capture() {
     return { chosen: choice.value, people: rows('people'), categories: rows('categories'), detail: rows('detail'),
       peopleLayout: field('peopleLayout').value, categoryGroups: categoryGroups(),
+      categoryAliases: { ...categoryAliases },
+      hiddenCategories: Array.from(competition.querySelectorAll('[data-visible-category]:not(:checked)'), item => item.dataset.visibleCategory),
       monthlyCategories: rows('monthly'),
       store: readTotals('store'), realtime: { ...readTotals('realtime'), time: field('realtimeTime').value },
       goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
@@ -227,6 +288,7 @@
   form.addEventListener('input', showTargetAllocation);
   $('reportDateInput').addEventListener('input', showTargetAllocation);
   function restore(snapshot) {
+    categoryAliases = snapshot.categoryAliases || {};
     field('peopleLayout').value = snapshot.peopleLayout === 'matrix' ? 'matrix' : 'personal';
     field('realtimeTime').value = snapshot.realtime?.time || '';
     for (const kind of Object.keys(columns)) {
@@ -247,6 +309,8 @@
     updateType();
   }
   function merge(result, snapshot) {
+    const labelOf = label => Object.hasOwn(snapshot.categoryAliases || {}, normalizeName(label))
+      ? snapshot.categoryAliases[normalizeName(label)] : label;
     if (result.kind === 'store' || result.kind === 'realtime') {
       const editable = { ...result.values };
       if (result.kind === 'realtime') delete editable.target;
@@ -270,7 +334,8 @@
         }
       }
     }
-    if (result.kind === 'categories') for (const incoming of result.rows) {
+    if (result.kind === 'categories') for (const source of result.rows) {
+      const incoming = { ...source, name: labelOf(source.name) };
       const row = snapshot.categories.find(candidate => normalizeName(candidate.name) === normalizeName(incoming.name));
       if (row) Object.assign(row, incoming);
       else snapshot.categories.push(incoming);
@@ -286,14 +351,14 @@
         if (!isStaff(record.employeeId) || !/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(record.employeeId)) continue;
         const category = categories.find(item => item.id === record.categoryId);
         if (!category) continue;
-        const row = { id: record.employeeId, name: category.label, basis: result.kind === 'categories' ? 'daily' : 'monthly',
+        const row = { id: record.employeeId, name: labelOf(category.label), basis: result.kind === 'categories' ? 'daily' : 'monthly',
           target: record.target, actual: record.actual, projected: record.projected, completion: record.completion };
         const previous = snapshot.detail.find(item => item.id === row.id && item.basis === row.basis && normalizeName(item.name) === normalizeName(row.name));
         if (previous) Object.assign(previous, Object.fromEntries(Object.entries(row).filter(([, value]) => value != null)));
         else snapshot.detail.push(row);
       }
       if (result.kind === 'detail') for (const category of categories) {
-        const total = { name: category.label, target: category.shopTarget,
+        const total = { name: labelOf(category.label), target: category.shopTarget,
           actual: category.shopActual, projected: category.shopProjected,
           unit: category.unit === 'quantity' ? 'SL' : category.unit === 'revenue' ? 'triệu' : undefined };
         snapshot.monthlyCategories ||= [];
@@ -441,6 +506,11 @@
   }
 
   function buildReport(snapshot, date) {
+    const hidden = new Set(snapshot.hiddenCategories || []);
+    snapshot = { ...snapshot };
+    for (const list of categoryLists) {
+      snapshot[list] = (snapshot[list] || []).filter(row => !hidden.has(normalizeName(row.name)));
+    }
     const type = snapshot.chosen;
     const people = snapshot.people.filter(person => isStaff(person.id))
       .sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));

@@ -32,6 +32,7 @@ test('recognizes the exported competition grid with OCR damage and ignores the i
   assert.equal(result.records[0].projected, 137.5);
   assert.equal(result.records[0].actual, 5);
   assert.equal(result.records[0].target, 10);
+  assert.equal(result.records[0].completion, 50);
   assert.equal(result.records.length, 1);
 });
 

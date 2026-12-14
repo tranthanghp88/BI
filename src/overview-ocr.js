@@ -235,6 +235,23 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
     }
     const categories = new Map(detail.categories.map(category => [category.id, category]));
     for (const record of detail.records) {
+      if (record.completion == null && Number.isFinite(record.actual) && record.target > 0) {
+        const expected = record.actual / record.target * 100;
+        // Use the ratio only to locate the printed marker, never as its value.
+        const center = width * (.575 + Math.min(1.24, Math.max(0, expected / 100)) * .154);
+        const left = Math.max(Math.round(width * .553), Math.round(center - width * .030));
+        const top = Math.max(0, Math.round(record.sourceTop - width * .014));
+        const box = { left, top, width: Math.min(Math.round(width * .065), Math.round(width * .802) - left),
+          height: Math.min(height - top, Math.round(width * .020)) };
+        const { data } = await ocr.recognize(await crop(box, 3), {
+          tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,%',
+        }, { text:true, tsv:true });
+        const observed = parsePercent(data.text.trim());
+        if (observed !== null && Math.abs(observed - expected) <= .6) {
+          record.completion = observed;
+          rememberCell(record, 'completion', box, data);
+        }
+      }
       const category = categories.get(record.categoryId);
       record.issues = recordIssues(record, category);
       if (!record.issues.includes('Kiểm tra số OCR') && !record.issues.includes('Thiếu tỷ lệ dự kiến')) continue;

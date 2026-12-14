@@ -5,7 +5,7 @@ const { fields, fieldType, parseObserved, validateRow, classify, safeThresholds 
 const code = /^[a-z0-9][a-z0-9_-]{2,19}$/i;
 const lane = {
   mobile: { actual:[.355,.50], target:[.50,.665], completion:[.665,.78], projected:[.78,.905] },
-  exported: { actual:[.35,.454], target:[.47,.575], projected:[.80,.88] },
+  exported: { actual:[.35,.454], target:[.47,.575], completion:[.575,.805], projected:[.80,.88] },
   daily: { actual:[.39,.557], target:[.56,.726], completion:[.73,.86], rate:[.73,.86] },
 };
 
