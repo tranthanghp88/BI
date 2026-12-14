@@ -162,10 +162,43 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
   if (exported) {
     const { repairs, ...detail } = exported;
     await verifyExportedEmployeeIds(detail, width, height, ocr, crop);
-    for (const { destination, field, raw, left, right, top, quantity, percent } of repairs) {
-      if (quantity && raw) continue;
+    const needed = repairs.filter(({ destination, field, raw, quantity }) => {
+      if (quantity && raw) return false;
+      // A blank target with a blank forecast can be intentional, but a weak read of
+      // either field is still worth checking in the column pass below.
+      return !(field === 'target' && !raw && destination.employeeId &&
+        destination.target === null && destination.projected === null && Number.isFinite(destination.actual));
+    });
+    const columns = new Map();
+    for (const { left, right, percent } of needed) columns.set(left, { left, right, percent });
+    if (needed.length >= 16) for (const column of columns.values()) {
+      const top = Math.max(0, Math.round(width * .10));
+      const box = { left: column.left, top, width: column.right - column.left, height: height - top };
+      const { data } = await ocr.recognize(await crop(box, 2), {
+        tessedit_pageseg_mode: '6', tessedit_char_whitelist: column.percent ? '0123456789.,%' : '0123456789.,',
+      }, { text:true, tsv:true });
+      column.lines = linesFromTsv(data.tsv || '').map(line => ({
+        ...line, top: top + line.top / 2, bottom: top + line.bottom / 2,
+      }));
+    }
+    for (const { destination, field, raw, left, right, top, quantity, percent } of needed) {
       const boxTop = Math.max(0, Math.round(top - width * 0.004));
       const box = { left, top: boxTop, width: right - left, height: Math.min(height - boxTop, Math.round(width * 0.020)) };
+      const readAmount = value => /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(value) ? parseNumber(value) : null;
+      const band = columns.get(left)?.lines || [];
+      const matches = band.filter(line => Math.abs(line.top - top) <= width * .010 && line.confidence >= 85);
+      if (matches.length === 1 && !quantity) {
+        const line = matches[0];
+        const value = percent ? parsePercent(line.text) : readAmount(line.text);
+        // When the full-image pass joined the digits, require that the column pass
+        // reads those same digits and actually sees the decimal separator.
+        if (value !== null && raw && line.text.replace(/\D/g, '') === raw.replace(/\D/g, '')) {
+          destination[field] = value;
+          destination.ocrEvidence ||= {};
+          destination.ocrEvidence[field] = { raw: line.text, confidence: line.confidence, box };
+          continue;
+        }
+      }
       const { data } = await ocr.recognize(await crop(box, 4), {
         tessedit_pageseg_mode: '7', tessedit_char_whitelist: percent ? '0123456789.,%' : '0123456789.,',
       }, { text:true, tsv:true });
@@ -178,7 +211,21 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
         }
         continue;
       }
-      const amount = /^(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(value) ? parseNumber(value) : null;
+      let amount = readAmount(value);
+      if (amount === null && !quantity && /^\d{3,}$/.test(value) && value === raw) {
+        const tight = { ...box, left: Math.round(width * (field.toLowerCase().endsWith('target') ? .493 : .382)) };
+        tight.width = right - tight.left;
+        const { data: check } = await ocr.recognize(await crop(tight, 3), {
+          tessedit_pageseg_mode: '8', tessedit_char_whitelist: '0123456789.,',
+        }, { text:true, tsv:true });
+        const observed = check.text.trim();
+        if (observed.replace(/\D/g, '') === raw) amount = readAmount(observed);
+        if (amount !== null) {
+          destination[field] = amount;
+          rememberCell(destination, field, tight, check);
+          continue;
+        }
+      }
       if (amount !== null) {
         destination[field] = amount;
         rememberCell(destination, field, box, data);
@@ -262,8 +309,12 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       columns.push((await ocr.recognize(await crop({ left, top: 0, width: w, height }, 1))).data.text);
     }
     const realtime = /dt\s*du\s*kien\s*ngay/.test(normalize(columns[0]));
-    return { kind: realtime ? 'realtime' : 'store',
-      ...(realtime ? parseRealtimeCards(...columns, { preserveBlank: true }) : parseRevenueCards(...columns)) };
+    const updated = lines.filter(line => line.top < width * .32).map(line => line.text).join(' ')
+      .match(/c[aậ]p nh[aậ]t l[uú]c\s*[:：]?\s*(\d{1,2}):(\d{2})(?::\d{2})?/i);
+    const sourceTime = updated && +updated[1] < 24 && +updated[2] < 60 ? `${updated[1].padStart(2,'0')}:${updated[2]}` : null;
+    const summary = realtime ? parseRealtimeCards(...columns, { preserveBlank: true }) : parseRevenueCards(...columns);
+    return { kind: realtime ? 'realtime' : 'store', sourceTime, ...summary,
+      warning: summary.companyScope ? 'Ảnh ghi phạm vi Toàn công ty. Kiểm tra phạm vi trước khi xuất báo cáo siêu thị.' : '' };
   }
   throw new Error('Chưa nhận diện được mẫu ảnh nguồn.');
 }

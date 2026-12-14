@@ -1,3 +1,4 @@
+const { parseObserved } = require('./ocr-validator');
 const TSV_FIELDS = ['level', 'page', 'block', 'paragraph', 'line', 'word', 'left', 'top', 'width', 'height', 'confidence', 'text'];
 
 function linesFromTsv(tsv) {
@@ -29,13 +30,13 @@ function cleanCategory(text) {
 }
 
 function parseNumber(text) {
-  const cleaned = String(text).trim().replace(/\s/g, '').replace(/,/g, '').replace(/^O(?=\.|$)/i, '0');
-  return /^\d+(?:\.\d+)?$/.test(cleaned) ? Number(cleaned) : null;
+  const cleaned = String(text).replace(/\s/g, '').replace(/^O(?=[.,]|$)/i, '0').replace(/^−/, '-');
+  return /^[+-]?\d[\d.,]*$/.test(cleaned) ? parseObserved(cleaned, 'number') : null;
 }
 
 function parsePercent(text) {
-  const match = String(text).replace(/\s/g, '').match(/^((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)%$/);
-  return match ? Number(match[1].replace(/,/g, '')) : null;
+  const match = String(text).replace(/\s/g, '').match(/^([+−-]?\d[\d.,]*)%$/);
+  return match ? parseNumber(match[1]) : null;
 }
 
 const normalizedName = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
@@ -132,9 +133,9 @@ function parseExportedCompetition(lines, width) {
         repairs.push({ destination, field, raw: line?.text, left: Math.round(width * from),
           right: Math.round(width * to), top: line?.top ?? anchor.top, quantity: current.unit === 'quantity' });
       }
-      if (key === 'projected' && !destination.employeeId && line) {
-        repairs.push({ destination, field, raw: line.text, left: Math.round(width * 0.80),
-          right: Math.round(width * 0.88), top: line.top, percent: true });
+      if (key === 'projected' && !destination.employeeId && (line || shop && destination.shopTarget > 0)) {
+        repairs.push({ destination, field, raw: line?.text, left: Math.round(width * 0.80),
+          right: Math.round(width * 0.88), top: line?.top ?? anchor.top, percent: true });
       }
     }
   }
@@ -177,6 +178,7 @@ function parseExportedCompetition(lines, width) {
     const employee = label.match(/^([A-Za-z0-9][A-Za-z0-9_]{2,19})\s*[-–]\s*(\p{L}.{2,})$/u);
     if (!employee) continue;
     const [, id, rawName] = employee;
+    if (/^online$/i.test(id)) continue;
     const name = rawName.replace(/[.,;]+$/, '').trim();
     if (!employees.has(id)) employees.set(id, { id, name });
     const record = { categoryId: current.id, employeeId: id, sourceTop: line.top, idLeft: line.left, issues: [] };

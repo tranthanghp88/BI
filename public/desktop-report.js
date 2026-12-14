@@ -3,11 +3,12 @@
   const columns = {
     people: { id: 'User', name: 'Họ tên', revenue: 'Doanh thu QĐ', target: 'Target cá nhân', projected: '% dự kiến', deferred: 'DT trả chậm', installmentRate: 'Tỷ trọng trả chậm (%)', bill: 'Lượt bill', attachment: 'Bán kèm (%)', note: 'Nhận xét của QL' },
     categories: { name: 'Ngành hàng', unit: 'Đơn vị', target: 'Target ngày', actual: 'Thực hiện', rate: '% HT ngày' },
-    detail: { id: 'User', name: 'Ngành hàng', basis: 'Kỳ nguồn', target: 'Target', actual: 'Doanh thu lũy kế', projected: '% dự kiến' },
+    monthly: { name: 'Ngành hàng', unit: 'Đơn vị', target: 'Target tháng', actual: 'Lũy kế', projected: '% dự kiến' },
+    detail: { id: 'User', name: 'Ngành hàng', basis: 'Kỳ nguồn', target: 'Target', actual: 'Thực hiện', completion: '% HT thực tế', projected: '% dự kiến' },
   };
   const totals = {
-    store: { actual: 'Doanh thu QĐ (triệu)', target: 'Target tháng (triệu)', forecast: 'Doanh thu dự kiến (triệu)', forecastRate: '% HT dự kiến', ssg: 'SSG lũy kế (%)', installment: 'Tỷ trọng trả chậm (%)' },
-    realtime: { actual: 'Doanh thu QĐ (triệu)', target: 'Target ngày (triệu)', forecast: 'Doanh thu dự kiến ngày (triệu)', forecastRate: '% HT target ngày theo ảnh', installment: 'Tỷ trọng trả chậm (%)' },
+    store: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target tháng (triệu)', forecast: 'Doanh thu dự kiến (triệu)', forecastRate: '% HT dự kiến', ssg: 'SSG lũy kế (%)', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', conversion: 'TLPVTC (%)', profit: '% HT LNQĐ', ebill: '% E bill' },
+    realtime: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target ngày (triệu)', forecast: 'Doanh thu dự kiến ngày (triệu)', completion: '% HT target ngày theo ảnh', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', ssg: 'SSG hôm nay (%)' },
   };
   const shop = $('shopInput');
   shop.maxLength = 100;
@@ -59,6 +60,7 @@
         <p class="status" data-target-preview aria-live="polite"></p>
       </fieldset>
       ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => kind !== 'store' || key !== 'target').map(([key, label]) => `<label>${kind === 'realtime' && key === 'target' ? 'Target ngày ghi đè (triệu)' : label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
+      <fieldset data-template="realtime"><legend>Thời điểm lấy số</legend><label>Giờ cập nhật<input type="time" name="realtimeTime"></label></fieldset>
       <fieldset data-template="store"><legend>Mục tiêu</legend>
         <div class="dashboard-fields">
           <label><input type="checkbox" name="showDay"> Hiện mục tiêu ngày</label>
@@ -70,7 +72,7 @@
         </div>
       </fieldset>
       ${Object.entries(columns).map(([kind, labels]) => `
-        <details data-editor="${kind}"><summary>${{people:'Số liệu nhân viên và nhận xét',categories:'Số liệu ngành hàng siêu thị',detail:'Thi đua theo từng nhân viên'}[kind]}</summary>
+        <details data-editor="${kind}"><summary>${{people:'Số liệu nhân viên và nhận xét',categories:'Ngành hàng siêu thị theo ngày',monthly:'Ngành hàng siêu thị lũy kế',detail:'Thi đua theo từng nhân viên'}[kind]}</summary>
           <div class="table-scroll"><table><thead><tr>${Object.values(labels).map(label => `<th scope="col">${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
           <button type="button" class="button secondary" data-add="${kind}">Thêm dòng</button>
         </details>`).join('')}
@@ -95,12 +97,12 @@
   const choice = panel.querySelector('#overviewType');
   const canvas = panel.querySelector('canvas');
   const tbody = kind => panel.querySelector(`[data-rows="${kind}"]`);
-  const numericKeys = new Set(['revenue','target','projected','deferred','installmentRate','bill','attachment','actual','rate']);
+  const numericKeys = new Set(['revenue','target','projected','deferred','installmentRate','bill','attachment','actual','rate','completion']);
   const normalizeName = name => name.normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
   const pct = value => Number.isFinite(value) ? value / 100 : null;
   const roundAmount = value => Number.isFinite(value) ? Number(value.toFixed(2)) : null;
+  const isStaff = id => !/^online$/i.test(id || '');
   let cloudOverview = false;
-  let monthlyCategories = [];
   const competition = panel.querySelector('[data-competition-list]');
   const categoryGroups = () => Object.fromEntries(Array.from(competition.querySelectorAll('select'), input =>
     [input.dataset.category, input.value]));
@@ -166,6 +168,7 @@
     for (const section of panel.querySelectorAll('[data-template]')) section.hidden = section.dataset.template !== choice.value;
     panel.querySelector('[data-editor=people]').hidden = choice.value === 'realtime';
     panel.querySelector('[data-editor=categories]').hidden = choice.value === 'people';
+    panel.querySelector('[data-editor=monthly]').hidden = choice.value === 'realtime';
     panel.querySelector('[data-target-settings]').hidden = choice.value === 'people';
     for (const element of panel.querySelectorAll('[data-people-only]')) element.hidden = choice.value !== 'people';
     showTargetAllocation();
@@ -182,8 +185,8 @@
   function capture() {
     return { chosen: choice.value, people: rows('people'), categories: rows('categories'), detail: rows('detail'),
       peopleLayout: field('peopleLayout').value, categoryGroups: categoryGroups(),
-      monthlyCategories: monthlyCategories.map(row => ({ ...row })),
-      store: readTotals('store'), realtime: readTotals('realtime'),
+      monthlyCategories: rows('monthly'),
+      store: readTotals('store'), realtime: { ...readTotals('realtime'), time: field('realtimeTime').value },
       goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
         key, field(key).type === 'checkbox' ? field(key).checked : field(key).value,
       ])) };
@@ -224,11 +227,11 @@
   form.addEventListener('input', showTargetAllocation);
   $('reportDateInput').addEventListener('input', showTargetAllocation);
   function restore(snapshot) {
-    monthlyCategories = snapshot.monthlyCategories || [];
     field('peopleLayout').value = snapshot.peopleLayout === 'matrix' ? 'matrix' : 'personal';
-    for (const kind of ['people','categories','detail']) {
+    field('realtimeTime').value = snapshot.realtime?.time || '';
+    for (const kind of Object.keys(columns)) {
       tbody(kind).replaceChildren();
-      for (const row of snapshot[kind] || []) addRow(kind, row);
+      for (const row of snapshot[kind === 'monthly' ? 'monthlyCategories' : kind] || []) addRow(kind, row);
     }
     for (const kind of ['store','realtime']) for (const [key, value] of Object.entries(snapshot[kind] || {})) {
       const input = field(`${kind}_${key}`);
@@ -246,8 +249,8 @@
   function merge(result, snapshot) {
     if (result.kind === 'store' || result.kind === 'realtime') {
       const editable = { ...result.values };
-      delete editable.installment;
       if (result.kind === 'realtime') delete editable.target;
+      if (result.kind === 'realtime' && result.sourceTime) editable.time = result.sourceTime;
       Object.assign(snapshot[result.kind], editable);
       return;
     }
@@ -274,26 +277,25 @@
     }
     if (result.detail) {
       const { categories, employees, records } = result.detail;
-      for (const employee of employees.filter(person => /^[a-z0-9][a-z0-9_-]{2,19}$/i.test(person.id))) {
+      for (const employee of employees.filter(person => isStaff(person.id) && /^[a-z0-9][a-z0-9_-]{2,19}$/i.test(person.id))) {
         if (!snapshot.people.some(person => person.id === employee.id)) {
           merge({ kind: 'people', rows: [{ id: employee.id, name: employee.name }] }, snapshot);
         }
       }
       for (const record of records) {
-        if (!/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(record.employeeId)) continue;
+        if (!isStaff(record.employeeId) || !/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(record.employeeId)) continue;
         const category = categories.find(item => item.id === record.categoryId);
         if (!category) continue;
         const row = { id: record.employeeId, name: category.label, basis: result.kind === 'categories' ? 'daily' : 'monthly',
-          target: record.target, actual: record.actual, projected: record.projected };
+          target: record.target, actual: record.actual, projected: record.projected, completion: record.completion };
         const previous = snapshot.detail.find(item => item.id === row.id && item.basis === row.basis && normalizeName(item.name) === normalizeName(row.name));
         if (previous) Object.assign(previous, Object.fromEntries(Object.entries(row).filter(([, value]) => value != null)));
         else snapshot.detail.push(row);
       }
       if (result.kind === 'detail') for (const category of categories) {
-        const found = snapshot.categories.find(row => normalizeName(row.name) === normalizeName(category.label));
-        if (!found) snapshot.categories.push({ name: category.label });
         const total = { name: category.label, target: category.shopTarget,
-          actual: category.shopActual, projected: category.shopProjected };
+          actual: category.shopActual, projected: category.shopProjected,
+          unit: category.unit === 'quantity' ? 'SL' : category.unit === 'revenue' ? 'triệu' : undefined };
         snapshot.monthlyCategories ||= [];
         const index = snapshot.monthlyCategories.findIndex(row => normalizeName(row.name) === normalizeName(total.name));
         if (index < 0) snapshot.monthlyCategories.push(total);
@@ -440,36 +442,47 @@
 
   function buildReport(snapshot, date) {
     const type = snapshot.chosen;
-    const people = [...snapshot.people].sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
+    const people = snapshot.people.filter(person => isStaff(person.id))
+      .sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
     const allocation = targetAllocation(snapshot.store.target, snapshot.goals, date);
     const names = new Map(people.map(person => [person.id, person.name]));
     if (type === 'people') return employeeReports(snapshot, people);
     if (type === 'realtime') {
       const totals = snapshot.realtime;
       const target = totals.target ?? allocation?.amount;
-      return [{ name: titles.realtime, blocks: [
-        section('Doanh thu realtime', ['Doanh thu QĐ', 'Target ngày', 'Doanh thu dự kiến', '% HT dự kiến', 'Tỷ trọng trả chậm'],
-          [[totals.actual, roundAmount(target), totals.forecast, divide(totals.forecast, target), pct(totals.installment)]], [3, 4]),
-        section('Khai thác ngành hàng từng nhân viên', ['User', 'Nhân viên', 'Ngành hàng', 'Doanh thu NH lũy kế', 'Doanh thu dự kiến'],
-          snapshot.detail.filter(row => row.basis !== 'monthly').map(row => [row.id, names.get(row.id), row.name, row.actual,
-            Number.isFinite(row.target) && Number.isFinite(row.projected) ? row.target * row.projected / 100 : null])),
-      ] }];
+      const revenue = Number.isFinite(totals.actual) ? totals.actual + (totals.loan ?? 0) : null;
+      const time = totals.time?.replace(/^(\d{2}):(\d{2})$/, "$1h$2'");
+      const daily = snapshot.detail.filter(row => row.basis === 'daily' && isStaff(row.id));
+      const blocks = [
+        section('Doanh thu realtime', [time ? `Doanh thu tại ${time}` : 'Doanh thu realtime', 'Target ngày', '% HT target ngày', 'Doanh thu dự kiến', 'TT vs TB 3 tháng', 'SSG hôm nay', 'Tỷ trọng trả chậm'],
+          [[roundAmount(revenue), roundAmount(target), divide(revenue, target) ?? (target == null ? pct(totals.completion) : null),
+            totals.forecast, pct(totals.growth3m), pct(totals.ssg), pct(totals.installment)]], [2, 4, 5, 6]),
+        section('Doanh thu ngành hàng realtime', ['Ngành hàng', 'Đơn vị', 'Target ngày', 'Thực hiện', '% HT ngày'],
+          snapshot.categories.filter(row => row.target != null || row.actual != null || row.rate != null)
+            .map(row => [row.name, row.unit, row.target, row.actual, pct(row.rate)]), [4]),
+      ];
+      if (daily.length) blocks.push(section('Ngành hàng từng nhân viên theo ngày',
+        ['User', 'Nhân viên', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày', '% dự kiến'],
+        daily.map(row => [row.id, names.get(row.id), row.name, row.target, row.actual, pct(row.completion), pct(row.projected)]), [5, 6]));
+      return [{ name: titles.realtime, blocks }];
     }
     const v = snapshot.store;
     const goal = snapshot.goals;
     const blocks = [
-      section('Doanh thu lũy kế', ['Doanh thu QĐ', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến', 'SSG', 'Tỷ trọng trả chậm'],
-        [[v.actual, v.target, v.forecast, pct(v.forecastRate), pct(v.ssg), pct(v.installment)]], [3, 4, 5]),
+      section('Doanh thu lũy kế', ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'],
+        [[v.actual, v.loan, v.target, v.forecast, pct(v.forecastRate)]], [4]),
+      section('Hiệu quả kinh doanh', ['TT vs TB 3 tháng', 'SSG lũy kế', 'Tỷ trọng trả chậm', 'TLPVTC', '% HT LNQĐ', '% E bill'],
+        [[pct(v.growth3m), pct(v.ssg), pct(v.installment), pct(v.conversion), pct(v.profit), pct(v.ebill)]], [0,1,2,3,4,5]),
       section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH đạt / không đạt'],
         people.map((person, index) => {
           const relevant = snapshot.detail.filter(row => person.id && row.id === person.id && Number.isFinite(row.projected));
           const measured = relevant.some(row => row.basis === 'monthly') ? relevant.filter(row => row.basis === 'monthly') : relevant;
-          const achieved = measured.filter(row => row.projected > 100).length;
+          const achieved = measured.filter(row => row.projected >= 100).length;
           return [index + 1, person.id, person.name, person.revenue, person.deferred,
             measured.length ? `${achieved} / ${measured.length - achieved}` : null];
         })),
-      section('Ngành hàng thi đua · theo ảnh nguồn ngày', ['Ngành hàng', 'Đơn vị', 'Target', 'Doanh thu QĐ / Thực hiện', '% HT target'],
-        snapshot.categories.map(row => [row.name, row.unit, row.target, row.actual, pct(row.rate)]), [4]),
+      section('Ngành hàng siêu thị lũy kế', ['Ngành hàng', 'Đơn vị', 'Target tháng', 'Lũy kế', '% dự kiến'],
+        (snapshot.monthlyCategories || []).map(row => [row.name, row.unit, row.target, row.actual, pct(row.projected)]), [4]),
     ];
     if (goal.showDay) {
       const amount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
@@ -562,13 +575,13 @@
         const fill = personal && block.headers.length === 1 ? '#fff2c6' : index === 0 ? '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc';
         paint(fill, left, y, blockWidth, height);
         lines.forEach((cell, col) => {
-          const projected = index > 0 && block.headers[col] === '% dự kiến' && Number.isFinite(row[col]) &&
-            (matrix || block.headers.length === 4);
+          const projected = index > 0 && Number.isFinite(row[col]) &&
+            ['% dự kiến','% HT target ngày','% HT ngày'].includes(block.headers[col]);
           const color = projected ? row[col] >= 1 ? '#08783f' : '#bd2130' : '#122849';
           if (matrix && col === 1) paint('#d4ecaa', starts[col], y, widths[col], height);
           if (matrix) paint('#a8b6c8', starts[col], y, 1, height);
           cell.forEach((line, i) => write(line, starts[col] + 10, y + 5 + i * 20, color, index === 0 ? 14 : 15, index === 0 || projected));
-          if (personal && projected) {
+          if (projected && (personal || block.headers[col] === '% HT target ngày')) {
             const bar = widths[col] - 20;
             paint('#d7e1ee', starts[col] + 10, y + height - 6, bar, 4);
             paint(color, starts[col] + 10, y + height - 6, bar * Math.min(1, Math.max(0, row[col])), 4);

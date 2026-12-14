@@ -6,6 +6,7 @@ const code = /^[a-z0-9][a-z0-9_-]{2,19}$/i;
 const lane = {
   mobile: { actual:[.355,.50], target:[.50,.665], completion:[.665,.78], projected:[.78,.905] },
   exported: { actual:[.35,.454], target:[.47,.575], projected:[.80,.88] },
+  daily: { actual:[.39,.557], target:[.56,.726], completion:[.73,.86], rate:[.73,.86] },
 };
 
 function region(left, top, right, bottom, width, height) {
@@ -17,7 +18,7 @@ function region(left, top, right, bottom, width, height) {
 function audit(result, lines, width, height, thresholds) {
   const cells = [];
   const leftLabel = row => row.name || row.label || row.id || '';
-  const format = result.layout === 'exported-cumulative' ? 'exported' : 'mobile';
+  const format = result.kind === 'categories' ? 'daily' : result.layout === 'exported-cumulative' ? 'exported' : 'mobile';
   const roster = new Map();
   function add(row, path, keys, label, sourceTop, lanes) {
     const errors = validateRow(row);
@@ -67,12 +68,12 @@ function audit(result, lines, width, height, thresholds) {
     add(row, ['rows', i], Object.keys(row).filter(key => fields[key] && (key !== 'id' || row.id)), leftLabel(row));
   });
   if (result.kind === 'store' || result.kind === 'realtime') {
-    const keys = Object.keys(result.values).filter(key => fields[key] && key !== 'installment' &&
+    const keys = Object.keys(result.values).filter(key => fields[key] &&
       (result.kind !== 'realtime' || key !== 'target'));
     add(result.values, ['values'], keys, result.kind === 'store' ? 'Siêu thị lũy kế' : 'Siêu thị realtime');
   }
   if (result.kind === 'categories') result.rows.forEach((row, i) =>
-    add(row, ['rows', i], ['name','actual','target','rate'], leftLabel(row)));
+    add(row, ['rows', i], ['name','actual','target','rate'], leftLabel(row), row.sourceTop, lane.daily));
   const detail = result.detail;
   if (detail) {
     for (const employee of detail.employees) {
@@ -103,7 +104,7 @@ function audit(result, lines, width, height, thresholds) {
       const duplicate = seenRows.has(id);
       seenRows.add(id);
       const start = cells.length;
-      add(record, ['detail','records', i], ['actual','target','projected', ...(record.completion != null ? ['completion'] : [])],
+      add(record, ['detail','records', i], ['actual','target', ...(format === 'daily' ? [] : ['projected']), ...(record.completion != null ? ['completion'] : [])],
         [record.employeeId, names.get(record.employeeId), categories.get(record.categoryId)].filter(Boolean).join(' · '), record.sourceTop, lane[format]);
       if (duplicate) for (const cell of cells.slice(start)) {
         cell.conflict = true;
@@ -195,6 +196,12 @@ async function runOverviewPipeline(ocr, input, settings) {
     lines.find(line => /(?:ngày|chụp lúc|cập nhật)/i.test(line.text) && /\d{1,2}\/\d{1,2}\/\d{4}$/.test(line.text))?.text, 'date');
   for (const rows of [result.rows, result.detail?.records, result.detail?.categories]) {
     for (const row of rows || []) delete row.ocrEvidence;
+  }
+  if (exported) {
+    const unresolved = cells.filter(cell => cell.status === 'error' || cell.conflict);
+    const examples = unresolved.slice(0, 3).map(cell => `${cell.row} / ${cell.label}`);
+    const remaining = unresolved.length > examples.length ? ` và ${unresolved.length - examples.length} ô khác` : '';
+    result.warning = examples.length ? `Cần kiểm tra ${examples.join('; ')}${remaining}` : '';
   }
   return { ...result, review: { cells, thresholds, date, width: input.width, height: input.height, ms: Date.now() - started,
     template: result.layout || (result.profile ? 'employee-profile' : result.kind) } };

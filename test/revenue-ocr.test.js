@@ -1,7 +1,15 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseRevenueCards, parseRealtimeCards } = require('../src/revenue-ocr');
-const { parseExportedCompetition } = require('../src/parser');
+const { parseExportedCompetition, parseNumber, parsePercent } = require('../src/parser');
+
+test('handles observed decimal commas without dropping decimal digits or accepting malformed grouping', () => {
+  assert.equal(parseNumber('17,91'), 17.91);
+  assert.equal(parseNumber('1.086,90'), 1086.9);
+  assert.equal(parseNumber('1,086.90'), 1086.9);
+  assert.equal(parseNumber('1,,086'), null);
+  assert.equal(parsePercent('−79,7%'), -79.7);
+});
 
 test('recognizes the exported competition grid with OCR damage and ignores the inner progress label', () => {
   const lines = [
@@ -15,6 +23,8 @@ test('recognizes the exported competition grid with OCR damage and ignores the i
     [81, 216, 155, '12345 - Nguyễn Văn An'],
     [420, 445, 157, '5.00'], [533, 566, 157, '10.00'],
     [609, 643, 151, '50%'], [827, 866, 157, '137.5%'],
+    [81, 220, 196, 'online - Online - 18001060'],
+    [420, 445, 197, '2.00'],
   ].map(([left, right, top, text]) => ({ left, right, top, text }));
   const result = parseExportedCompetition(lines, 993);
   assert.equal(result.categories[0].label, 'Bảo hiểm tổng');
@@ -22,6 +32,7 @@ test('recognizes the exported competition grid with OCR damage and ignores the i
   assert.equal(result.records[0].projected, 137.5);
   assert.equal(result.records[0].actual, 5);
   assert.equal(result.records[0].target, 10);
+  assert.equal(result.records.length, 1);
 });
 
 test('reads both revenue columns, distinguishes forecast percent, and preserves blanks', () => {
@@ -42,6 +53,11 @@ test('reads daily realtime cards and leaves unavailable installment share blank'
   assert.equal(values.growth3m, -79.7);
   assert.equal(values.ssg, -60.3);
   assert.equal(values.installment, undefined);
+  assert.equal(values.completion, 33.1);
   assert.equal(values.target, undefined);
+  const blankPreserved = parseRealtimeCards(left, right.replace('Tỷ trọng trả chậm\n—', 'Tỷ trọng trả chậm\n19.25%'),
+    { preserveBlank: true }).values;
+  assert.equal(blankPreserved.loan, undefined);
+  assert.equal(blankPreserved.installment, 19.25);
   assert.throws(() => parseRealtimeCards(left.replace('dự kiến ngày', 'dự kiến'), right), /ảnh doanh thu realtime/);
 });

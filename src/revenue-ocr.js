@@ -23,13 +23,12 @@ function parseRevenueCards(left, right) {
     const index = lines.findIndex(line => label.test(normalize(line).trim()));
     if (index < 0) continue;
     const next = lines.slice(index + 1).find(line => line.trim())?.trim();
-    if (/^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*%?$/.test(next || '')) {
-      const percent = !['actual', 'forecast', 'loan'].includes(key);
-      if (percent === next.endsWith('%')) values[key] = Number(next.replace(/[,\s%]/g, ''));
-    }
+    const value = ['actual', 'forecast', 'loan'].includes(key) ? parseNumber(next) : parsePercent(next);
+    if (value !== null) values[key] = value;
   }
-  const target = normalize(right).match(/\bdu kien\s*[-·:]?\s*target\s+([\d,]+(?:\.\d+)?)/);
-  if (target) values.target = Number(target[1].replaceAll(',', ''));
+  const target = normalize(right).match(/\bdu kien\s*[-·:]?\s*target\s+(\d[\d.,]*\d|\d)/);
+  const targetValue = parseNumber(target?.[1]);
+  if (targetValue !== null) values.target = targetValue;
   const progress = normalize(left).match(/quy\s*th[oa]i\s*gian\s*:\s*(\d{1,2})\s*\/\s*(\d{2})/);
   if (progress && +progress[1] <= +progress[2] && +progress[2] >= 28 && +progress[2] <= 31) {
     values.progress = `${progress[1]}/${progress[2]}`;
@@ -47,6 +46,10 @@ function parseRealtimeCards(left, right, { preserveBlank = false } = {}) {
   const loanIndex = loanLine.findIndex(line => /dt quy doi.*vay/.test(normalize(line)));
   if (!preserveBlank && !hasLoan && loanIndex >= 0 && /^[—–-]$/.test(loanLine[loanIndex + 1]?.trim() || '')) values.loan = 0;
   if (!Number.isFinite(values.actual)) throw new Error('Chưa đọc được ô DT quy đổi trong ảnh realtime.');
+  const completion = right.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const index = completion.findIndex(line => /ht\s*target\s*ngay/.test(normalize(line)));
+  const rate = index >= 0 ? parsePercent(completion[index + 1] || '') : null;
+  if (rate !== null) values.completion = rate;
   return { values, companyScope };
 }
 
@@ -108,18 +111,18 @@ async function readRealtimeCategories(ocr, tsv, width, height, crop, withDetail 
       const result = await ocr.recognize(await crop(box), { tessedit_pageseg_mode: '7' });
       row[key] = parseNumber(result.data.text);
     }
-    delete row.top;
   }
   const categories = [];
   const detail = { categories: [], employees: [], records: [] };
   let category;
-  for (const { employeeId, shop, ...row } of rows) {
+  for (const { employeeId, shop, top, ...row } of rows) {
     if (employeeId) {
       if (!category) continue;
       if (!detail.employees.some(employee => employee.id === employeeId)) detail.employees.push({ id: employeeId, name: row.name });
-      detail.records.push({ categoryId: category.id, employeeId, target: row.target, actual: row.actual, projected: null });
+      detail.records.push({ categoryId: category.id, employeeId, target: row.target, actual: row.actual,
+        completion: row.rate, projected: null, sourceTop: top });
     } else if (!shop) {
-      categories.push(row);
+      categories.push(withDetail ? { ...row, sourceTop: top } : row);
       category = { id: row.name.toLocaleLowerCase('vi'), label: row.name };
       detail.categories.push(category);
     }

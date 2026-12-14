@@ -161,15 +161,17 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
     const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }] });
     const personal = layout === 'personal';
     const matrix = layout === 'matrix';
-    const lastCol = personal ? 23 : matrix ? Math.max(6, blocks[0].headers.length) : 6;
-    sheet.mergeCells(1, 1, 1, lastCol);
+    const lastCol = personal ? 23 : Math.max(6, ...blocks.map(block => block.headers.length));
+    const titleCol = matrix ? 3 : 1;
+    sheet.mergeCells(1, titleCol, 1, lastCol);
     const heading = matrix ? `Theo dõi thi đua ngành hàng · Tháng ${date.slice(5, 7)}/${date.slice(0, 4)}` : layout ? name : title;
-    sheet.getCell('A1').value = `${heading} · ${shop}`;
-    styleCell(sheet.getCell('A1'), { fill: '083A8D', color: 'FFFFFF', size: 15, bold: true, align: 'left' });
+    const titleCell = sheet.getCell(1, titleCol);
+    titleCell.value = `${heading} · ${shop}`;
+    styleCell(titleCell, { fill: '083A8D', color: 'FFFFFF', size: 15, bold: true, align: 'left' });
     sheet.getRow(1).height = 29;
     sheet.getCell('A2').value = period;
-    if (matrix) sheet.mergeCells(2, lastCol - 1, 2, lastCol);
-    const dateCell = matrix ? sheet.getCell(2, lastCol - 1) : sheet.getCell('D2');
+    sheet.mergeCells(2, lastCol - 1, 2, lastCol);
+    const dateCell = sheet.getCell(2, lastCol - 1);
     dateCell.value = reportDateValue(date);
     dateCell.numFmt = '"Ngày chốt: "dd/mm/yyyy';
     function writeBlock(block, top, start, spans = block.headers.map(() => 1)) {
@@ -196,7 +198,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           const numeric = typeof cell.value === 'number';
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.00%'
             : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
-          const projected = index && numeric && label === '% dự kiến' && (matrix || personal && headers.length === 4);
+          const projected = index && numeric && ['% dự kiến','% HT target ngày','% HT ngày'].includes(label);
           styleCell(cell, {
             fill: matrix && offset === 1 ? 'D4ECAA' : !index ? 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
             color: projected ? value >= 1 ? '08783F' : 'BD2130' : '181818',
