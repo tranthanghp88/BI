@@ -22,6 +22,9 @@ button { cursor: pointer; }
 .section-heading, .section-heading > div, .results-header, .filter-title, .upload-actions, .action-buttons { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .section-heading > div { justify-content: flex-start; }
 .section-heading h2 { font-size: 18px; margin: 0; }
+.upload-heading { justify-content: flex-start; flex-wrap: wrap; gap: 10px 16px; }
+.upload-heading .subtle { margin-left: auto; }
+.upload-heading .button { font-size: 13px; }
 .step { display: inline-grid; place-items: center; width: 30px; height: 30px; background: #e7f4dd; color: #498825; border-radius: 9px; font-size: 12px; font-weight: 800; }
 .subtle { font-size: 13px; color: #8a96a4; }
 .dropzone { border: 2px dashed #cad8c4; background: #fbfdf9; border-radius: 12px; min-height: 166px; margin-top: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; color: #657387; transition: .15s; }
@@ -140,10 +143,28 @@ button { cursor: pointer; }
 .account-menu { position: absolute; z-index: 10; right: 0; top: calc(100% + 10px); width: min(320px, calc(100vw - 32px)); color: #172232; }
 #loginForm { grid-template-columns: 1fr; margin-top: 0; }
 .scan-buttons { flex-wrap: wrap; gap: 8px; }
-#historyPanel { width: min(840px, calc(100% - 24px)); max-height: calc(100% - 24px); border: 1px solid #e1e6ec; border-radius: 15px; padding: 18px; color: #172232; }
-#historyPanel::backdrop { background: #101c2d80; }
-.history-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
-.history-heading h2 { margin: 0; font-size: 18px; }
+#historyPanel, #reportImageGuide, #shopDataPanel { width: min(840px, calc(100% - 24px)); max-height: calc(100% - 24px); border: 1px solid #e1e6ec; border-radius: 15px; padding: 18px; color: #172232; }
+#historyPanel::backdrop, #reportImageGuide::backdrop, #shopDataPanel::backdrop { background: #101c2d80; }
+#shopDataPanel { width: min(520px, calc(100% - 24px)); }
+#shopDataBtn { margin-top: 8px; padding: 5px 9px; font-size: 12px; }
+.shop-fields { display: grid; grid-template-columns: 6ch minmax(0, 1fr); gap: 8px; }
+.report-controls .shop-fields label, #shopDataForm label { min-width: 0; }
+.report-controls .shop-fields input, #shopDataForm #shopCode { padding-inline: 4px; }
+#shopDataForm.shop-fields { grid-template-columns: 6ch minmax(0, 1fr); }
+.shop-code-label { white-space: nowrap; }
+#savedShopRows .shop-actions { white-space: nowrap; }
+#savedShopRows .shop-actions button + button { margin-left: 12px; color: #b42337; }
+#shopDataForm button { grid-column: 1 / -1; justify-self: start; }
+.history-heading, .guide-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.history-heading h2, .guide-heading h2 { margin: 0; font-size: 18px; }
+#reportImageGuide { width: min(720px, calc(100% - 24px)); }
+#reportImageGuide h3 { font-size: 14px; margin: 18px 0 8px; }
+#reportImageGuide dl { margin: 0; font-size: 14px; line-height: 1.5; }
+#reportImageGuide dt { font-weight: 700; }
+#reportImageGuide dd { margin: 0; }
+.guide-reports { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 8px; }
+.guide-reports > div { padding: 8px 12px; border-radius: 8px; background: #eef3eb; }
+.guide-paths > div { display: grid; grid-template-columns: 3.2rem minmax(0, 1fr); gap: 8px; padding: 8px 0; border-top: 1px solid #e1e6ec; }
 .history-heading p { margin: 5px 0 0; color: #68778b; font-size: 13px; }
 .history-scroll { max-height: min(56vh, 480px); overflow: auto; border: 1px solid #e1e6ec; border-radius: 8px; }
 .history-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; }

@@ -21,7 +21,8 @@ function audit(result, lines, width, height, thresholds) {
   const format = result.kind === 'categories' ? 'daily' : result.layout === 'exported-cumulative' ? 'exported' : 'mobile';
   const roster = new Map();
   function add(row, path, keys, label, sourceTop, lanes) {
-    const errors = validateRow(row);
+    // The realtime card shows a rounded revenue and may use the loan amount in its completion percentage.
+    const errors = validateRow(result.kind === 'realtime' && path[0] === 'values' ? { ...row, completion: undefined } : row);
     for (const key of keys) {
       const value = row[key] ?? null, type = fieldType(key);
       const band = lanes?.[key.replace(/^shop(A|T|P)/, (_, c) => c.toLowerCase())];
@@ -68,8 +69,7 @@ function audit(result, lines, width, height, thresholds) {
     add(row, ['rows', i], Object.keys(row).filter(key => fields[key] && (key !== 'id' || row.id)), leftLabel(row));
   });
   if (result.kind === 'store' || result.kind === 'realtime') {
-    const keys = Object.keys(result.values).filter(key => fields[key] &&
-      (result.kind !== 'realtime' || key !== 'target'));
+    const keys = Object.keys(result.values).filter(key => fields[key]);
     add(result.values, ['values'], keys, result.kind === 'store' ? 'Siêu thị lũy kế' : 'Siêu thị realtime');
   }
   if (result.kind === 'categories') result.rows.forEach((row, i) =>
@@ -222,6 +222,7 @@ async function runOverviewPipeline(ocr, input, settings) {
   for (const rows of [result.rows, result.detail?.records, result.detail?.categories]) {
     for (const row of rows || []) delete row.ocrEvidence;
   }
+  if (result.values) delete result.values.ocrEvidence;
   if (exported) {
     const unresolved = cells.filter(cell => cell.status === 'error' || cell.conflict);
     const examples = unresolved.slice(0, 3).map(cell => `${cell.row} / ${cell.label}`);

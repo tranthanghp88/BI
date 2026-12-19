@@ -15,9 +15,9 @@
     <details id="accountPanel" class="account-panel">
       <summary class="button secondary" id="accountTitle">Đăng nhập</summary>
       <div class="upload-card account-menu">
-      <form id="loginForm" class="report-controls hidden">
-        <label>Mã nhân viên<input id="accountUser" name="username" type="text" inputmode="numeric" pattern="[0-9]{4,7}" autocomplete="username" required></label>
-        <label>Mật khẩu<input id="accountPassword" name="password" type="password" autocomplete="current-password" required></label>
+      <form id="loginForm" class="report-controls hidden" novalidate>
+        <label>Mã kho<input id="accountUser" name="username" type="text" autocomplete="username" autocapitalize="off" spellcheck="false" aria-describedby="accountStatus" required></label>
+        <label>Mật khẩu<input id="accountPassword" name="password" type="password" autocomplete="current-password" aria-describedby="accountStatus" required></label>
         <button id="loginBtn" class="button primary" type="submit">Đăng nhập</button>
       </form>
       <button id="logoutBtn" class="button secondary hidden" type="button">Đăng xuất</button>
@@ -32,12 +32,51 @@
     </section>
 
     <section class="upload-card">
-      <div class="section-heading"><div><span class="step">01</span><h2>Nạp ảnh báo cáo</h2></div><span class="subtle">Có thể chọn nhiều ảnh chụp các phần của bảng</span></div>
+      <div class="section-heading upload-heading">
+        <div><span class="step">01</span><h2>Nạp ảnh báo cáo</h2></div>
+        <span class="subtle">Có thể chọn nhiều ảnh chụp các phần của bảng</span>
+        <button id="reportImageGuideBtn" class="button secondary" type="button" aria-haspopup="dialog" aria-controls="reportImageGuide">Hướng dẫn lấy ảnh đổ báo cáo</button>
+      </div>
       <label class="dropzone" id="dropzone" for="imageInput"><span class="upload-icon">↑</span><strong>Kéo thả ảnh vào đây hoặc bấm để chọn</strong><span>PNG, JPG, WebP. Tối đa 30 ảnh, mỗi ảnh 12 MB.</span><input id="imageInput" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden></label>
-      <div class="report-controls"><label>Tên siêu thị (nhập tay)<input id="shopInput" type="text" placeholder="Ví dụ: ĐMM_HPH_NDS - 1596 Phạm Văn Đồng (Hợp Đức)"></label><label>Ngày đổ báo cáo<input id="reportDateInput" type="text" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label></div>
+      <div class="report-controls"><div class="shop-fields"><label>Mã kho<input id="reportShopCode" type="text" autocomplete="off" disabled></label><label>Tên siêu thị<input id="shopInput" type="text" readonly></label></div><label>Ngày đổ báo cáo<input id="reportDateInput" type="text" inputmode="numeric" placeholder="dd/mm/yyyy" maxlength="10"></label></div>
+      <button id="shopDataBtn" class="button secondary hidden" type="button" aria-haspopup="dialog" aria-controls="shopDataPanel">Nhập Data Siêu thị</button>
       <div class="upload-actions"><div id="fileList" class="file-list" aria-live="polite">Chưa chọn ảnh</div><div class="action-buttons scan-buttons"><button id="resetBtn" class="button secondary" type="button" title="Xóa dữ liệu phiên quét và về màn hình ban đầu">Làm mới</button><button id="scanBtn" class="button primary" type="button" disabled>Quét ảnh</button><button id="historyBtn" class="button secondary hidden" type="button" aria-expanded="false" aria-controls="historyPanel">Lịch sử</button></div></div>
       <div id="status" class="status" role="status" aria-live="polite"></div>
     </section>
+
+    <dialog id="shopDataPanel" aria-labelledby="shopDataTitle">
+      <div class="guide-heading"><h2 id="shopDataTitle">Nhập Data Siêu thị</h2><form method="dialog"><button class="button secondary">Đóng</button></form></div>
+      <form id="shopDataForm" class="report-controls shop-fields">
+        <label for="shopCode" class="shop-code-label">Mã kho<input id="shopCode" type="text" autocomplete="off" required></label>
+        <label>Tên siêu thị<input id="shopName" type="text" maxlength="100"></label>
+        <button id="chooseShop" class="button secondary" value="choose">Dùng mã này</button>
+        <button id="saveShop" class="button primary" value="save">Lưu và chọn</button>
+      </form>
+      <p id="shopDataStatus" class="status" role="status"></p>
+      <h3>Siêu thị đã lưu</h3>
+      <div class="table-scroll"><table class="history-table"><thead><tr><th scope="col">Mã kho</th><th scope="col">Tên siêu thị</th><th scope="col">Thao tác</th></tr></thead><tbody id="savedShopRows"></tbody></table></div>
+    </dialog>
+
+    <dialog id="reportImageGuide" aria-labelledby="reportImageGuideTitle">
+      <div class="guide-heading">
+        <h2 id="reportImageGuideTitle">Hướng dẫn lấy ảnh đổ báo cáo</h2>
+        <form method="dialog"><button class="button secondary" type="submit" autofocus>Đóng</button></form>
+      </div>
+      <h3>Ảnh cần lấy theo loại báo cáo</h3>
+      <dl class="guide-reports">
+        <div><dt>Bảng Nhân viên</dt><dd>Ảnh 1, Ảnh 2, Ảnh 3, Ảnh 4</dd></div>
+        <div><dt>Bảng Lũy kế siêu thị</dt><dd>Ảnh 2, Ảnh 3, Ảnh 4, Ảnh 5</dd></div>
+        <div><dt>Bảng Realtime</dt><dd>Ảnh 5, Ảnh 2</dd></div>
+      </dl>
+      <h3>Vị trí lấy ảnh</h3>
+      <dl class="guide-paths">
+        <div><dt>Ảnh 1</dt><dd>Doanh thu hợp nhất → Lũy kế/Realtime → Nhân viên</dd></div>
+        <div><dt>Ảnh 2</dt><dd>Doanh thu hợp nhất → Lũy kế/Realtime → Thi đua</dd></div>
+        <div><dt>Ảnh 3</dt><dd>Doanh thu hợp nhất → Lũy kế/Realtime → Nhân viên → Chọn <strong>Chi tiết doanh thu</strong> → Kéo ngang bảng để thấy hai cột <strong>DT Trả góp QĐ</strong> và <strong>Doanh thu QĐ</strong></dd></div>
+        <div><dt>Ảnh 4</dt><dd>Báo cáo trả chậm → Nhân viên → Lũy kế/Realtime</dd></div>
+        <div><dt>Ảnh 5</dt><dd>Doanh thu hợp nhất → Lũy kế/Realtime</dd></div>
+      </dl>
+    </dialog>
 
     <dialog id="historyPanel" aria-labelledby="historyTitle">
       <div class="history-heading"><div><h2 id="historyTitle">Lịch sử báo cáo</h2><p>Báo cáo được lưu trong 30 ngày.</p></div><button id="closeHistoryBtn" class="button secondary" type="button" autofocus>Đóng</button></div>

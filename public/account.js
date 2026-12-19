@@ -2,7 +2,9 @@
   const get = id => document.getElementById(id);
   const pageSize = 20;
   const table = 'bi_scan_reports';
+  const rosterKey = 'bi_manual_roster_v1';
   let client;
+  let authConfig;
   let user;
   let offset = 0;
   let generation = 0;
@@ -12,7 +14,36 @@
       const { data } = await client.auth.getSession();
       return data.session?.access_token || null;
     },
+    readRoster: owner => rosterRequest(owner),
+    saveRoster: (owner, roster) => rosterRequest(owner, roster),
+    readShops: owner => rosterRequest(owner, undefined, 'bi_shops_v1'),
+    saveShops: (owner, shops) => rosterRequest(owner, shops, 'bi_shops_v1'),
   };
+
+  async function rosterRequest(owner, roster, key = rosterKey) {
+    if (!client || !owner || user?.id !== owner) throw new Error('Tài khoản đã thay đổi.');
+    const { data, error } = await client.auth.getSession();
+    const session = data?.session;
+    if (error || session?.user?.id !== owner || !session.access_token || user?.id !== owner) {
+      throw new Error('Phiên đăng nhập đã thay đổi.');
+    }
+    // Bind the request to this session even if the active account changes while it is in flight.
+    const headers = { apikey: authConfig.publishableKey, Authorization: `Bearer ${session.access_token}` };
+    const options = { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) };
+    if (roster !== undefined) {
+      headers['Content-Type'] = 'application/json';
+      options.method = 'PUT';
+      options.body = JSON.stringify({ data: { [key]: roster } });
+    }
+    const response = await fetch(`${authConfig.url}/auth/v1/user`, options);
+    if (!response.ok) throw new Error('Không đồng bộ được danh sách.');
+    const payload = await response.json();
+    const account = payload.user ?? payload;
+    if (account.id !== owner) throw new Error('Phiên đăng nhập đã thay đổi.');
+    const saved = account.user_metadata?.[key] ?? null;
+    if (roster !== undefined && !saved) throw new Error('Dịch vụ chưa xác nhận lưu danh sách.');
+    return saved;
+  }
 
   function status(message, error = false, id = 'accountStatus') {
     get(id).textContent = message;
@@ -123,27 +154,57 @@
     }
   }
 
+  function loginError(error) {
+    if (error.status === 429 || error.code === 'over_request_rate_limit') return 'Có quá nhiều lần đăng nhập. Hãy thử lại sau.';
+    if (error.code === 'invalid_credentials' || error.code === 'user_not_found') {
+      return 'Mã kho hoặc mật khẩu chưa đúng. Nếu đã nhập đúng, nhờ quản trị viên kiểm tra tài khoản đã được cấp.';
+    }
+    if (error.code === 'email_not_confirmed') return 'Tài khoản chưa được xác nhận. Nhờ quản trị viên kích hoạt tài khoản.';
+    if (error.code === 'user_banned') return 'Tài khoản đang bị khóa. Liên hệ quản trị viên để kiểm tra.';
+    if (error.code === 'email_provider_disabled') return 'Dịch vụ đăng nhập bằng mật khẩu đang tắt. Liên hệ quản trị viên.';
+    if (error.name === 'AuthRetryableFetchError' || error instanceof TypeError || error.status >= 500) {
+      return 'Chưa kết nối được dịch vụ đăng nhập. Kiểm tra mạng rồi thử lại.';
+    }
+    return 'Không đăng nhập được. Hãy thử lại hoặc liên hệ quản trị viên.';
+  }
+
   async function login(event) {
     event.preventDefault();
-    const code = get('accountUser').value.trim();
-    if (!/^\d{4,7}$/.test(code)) return status('Nhập mã nhân viên từ 4 đến 7 chữ số.', true);
+    const username = get('accountUser');
+    const password = get('accountPassword');
+    const normalized = username.value.normalize('NFKC').trim().toLowerCase();
+    const code = normalized.match(/^([a-z0-9_-]{2,})(?:@bi\.skst\.vercel\.app|\s*[-–—|]\s*\p{L}[^\r\n]*)?$/u)?.[1];
+    username.removeAttribute('aria-invalid');
+    password.removeAttribute('aria-invalid');
+    if (!code) {
+      username.setAttribute('aria-invalid', 'true');
+      username.focus();
+      return status('Nhập mã kho từ 2 ký tự. Dùng chữ cái không dấu, số, dấu gạch ngang hoặc gạch dưới.', true);
+    }
+    if (!password.value) {
+      password.setAttribute('aria-invalid', 'true');
+      password.focus();
+      return status('Nhập mật khẩu của tài khoản BI.', true);
+    }
+    username.value = code;
     get('loginBtn').disabled = true;
     status('Đang đăng nhập…');
     try {
       const { data, error } = await client.auth.signInWithPassword({
         email: `${code}@bi.skst.vercel.app`,
-        password: get('accountPassword').value,
+        password: password.value,
       });
       if (error) throw error;
+      if (!data.session) throw new Error('Không có phiên đăng nhập.');
       showAccount(data.session);
       status('');
       get('accountPanel').open = false;
       get('accountTitle').focus();
     } catch (error) {
-      status(error.status === 429 ? 'Có quá nhiều lần đăng nhập. Hãy thử lại sau.' : 'Đăng nhập không thành công. Kiểm tra mã nhân viên, mật khẩu và kết nối.', true);
+      status(loginError(error), true);
     } finally {
       get('loginBtn').disabled = false;
-      get('accountPassword').value = '';
+      password.value = '';
     }
   }
 
@@ -173,6 +234,7 @@
     if (!response.ok) throw new Error('Không tải được cấu hình tài khoản.');
     const config = await response.json();
     if (!config) return status('Đăng nhập và lịch sử đồng bộ chưa được bật. Bạn vẫn có thể quét ảnh và xuất báo cáo.');
+    authConfig = config;
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
       script.src = '/supabase.js';

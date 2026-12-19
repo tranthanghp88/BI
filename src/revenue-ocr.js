@@ -41,6 +41,7 @@ function parseRealtimeCards(left, right, { preserveBlank = false } = {}) {
     throw new Error('Hãy chọn ảnh doanh thu realtime có các ô DT dự kiến ngày và % HT target ngày.');
   }
   const { values, companyScope } = parseRevenueCards(left, right);
+  delete values.target;
   const hasLoan = Number.isFinite(values.loan);
   const loanLine = right.split(/\r?\n/).filter(line => line.trim());
   const loanIndex = loanLine.findIndex(line => /dt quy doi.*vay/.test(normalize(line)));
@@ -50,6 +51,10 @@ function parseRealtimeCards(left, right, { preserveBlank = false } = {}) {
   const index = completion.findIndex(line => /ht\s*target\s*ngay/.test(normalize(line)));
   const rate = index >= 0 ? parsePercent(completion[index + 1] || '') : null;
   if (rate !== null) values.completion = rate;
+  const dayTarget = /^target\s*ngay\s*[:：-]?\s*(\d[\d.,]*)(?:\s*tr(?:ieu(?:\s*dong)?)?)?$/;
+  const targetMatch = index >= 0 && completion.slice(index + 1, index + 4).map(line => dayTarget.exec(normalize(line))).find(Boolean);
+  const target = parseNumber(targetMatch?.[1]);
+  if (target > 0) values.target = target;
   return { values, companyScope };
 }
 

@@ -53,22 +53,22 @@
     <form novalidate>
       <fieldset data-target-settings><legend>Phân bổ target theo ngày</legend>
         <div class="dashboard-fields">
-          <label>Target tháng (triệu)<input name="store_target" data-numeric="decimal" inputmode="decimal"></label>
+          <label data-template="store">Target tháng (triệu)<input name="store_target" data-numeric="decimal" inputmode="decimal"></label>
+          <label data-template="realtime">Target tháng (triệu, nhập tay)<input name="realtime_monthlyTarget" data-numeric="decimal" inputmode="decimal"></label>
           <label data-day-allocation>Kỳ vọng tháng (%)<input name="expectedPercent" value="120" data-numeric="decimal" inputmode="decimal"></label>
-          <label data-day-allocation>Trọng số ngày thường<input name="weekdayWeight" value="147" data-numeric="decimal" inputmode="decimal"></label>
-          <label data-day-allocation>Trọng số T7 và CN<input name="weekendWeight" value="214" data-numeric="decimal" inputmode="decimal"></label>
+          <input type="hidden" name="weekdayWeight" value="147">
+          <input type="hidden" name="weekendWeight" value="214">
+          <label data-template="store" data-day-allocation>Target ngày (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
+          <label data-template="realtime" data-day-allocation>Target ngày (triệu)<input name="realtime_target" data-numeric="decimal" inputmode="decimal"></label>
         </div>
         <p class="status" data-target-preview data-day-allocation aria-live="polite"></p>
       </fieldset>
-      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => kind !== 'store' || key !== 'target').map(([key, label]) => `<label${kind === 'store' && hiddenStoreMetrics.has(key) ? ' hidden' : ''}>${kind === 'realtime' && key === 'target' ? 'Target ngày ghi đè (triệu)' : label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
+      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => key !== 'target').map(([key, label]) => `<label${kind === 'store' && hiddenStoreMetrics.has(key) ? ' hidden' : ''}>${label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
       <fieldset data-template="realtime"><legend>Thời điểm lấy số</legend><label>Giờ cập nhật<input type="time" name="realtimeTime"></label></fieldset>
       <fieldset data-template="store"><legend>Mục tiêu</legend>
         <div class="dashboard-fields">
           <label><input type="checkbox" name="showDay"> Hiện mục tiêu ngày</label>
           <label><input type="checkbox" name="showWeek"> Hiện mục tiêu tuần</label>
-        </div>
-        <div class="dashboard-fields" data-goal-fields="day" hidden>
-          <label>Doanh thu mục tiêu ngày (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
         </div>
         <div class="dashboard-fields" data-goal-fields="week" hidden>
           <label>Ngày bắt đầu tuần<input name="weekStart" placeholder="dd/mm/yyyy" inputmode="numeric" maxlength="10"></label>
@@ -83,7 +83,7 @@
         </details>`).join('')}
       <details data-people-only data-guest-categories>
         <summary>Quản lý Ngành hàng</summary>
-        <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Nhóm thi đua</th><th scope="col">Hiện trong báo cáo</th></tr></thead>
+        <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Hiện trong báo cáo</th></tr></thead>
         <tbody data-competition-list></tbody></table></div>
       </details>
       <details data-roster hidden>
@@ -112,6 +112,9 @@
   const form = panel.querySelector('form');
   const field = name => form.elements.namedItem(name);
   const dayGoal = field('dayGoal');
+  const realtimeTarget = field('realtime_target');
+  const realtimeMonth = field('realtime_monthlyTarget');
+  let realtimeSourceTarget = null;
   const choice = panel.querySelector('#overviewType');
   const canvas = panel.querySelector('canvas');
   const tbody = kind => panel.querySelector(`[data-rows="${kind}"]`);
@@ -128,6 +131,12 @@
   let roster = [];
   let rosterCategories = [];
   let rosterEnabled = false;
+  let rosterLocal;
+  let rosterEdited = false;
+  let rosterVersion = 0;
+  const rosterEditor = panel.querySelector('[data-roster]');
+  const rosterStatus = rosterEditor.querySelector('[data-roster-status]');
+  const rosterSave = rosterEditor.querySelector('[data-save-roster]');
   const rosterCategoryList = panel.querySelector('[data-roster-categories]');
   function addRosterCategory(item = {}, after) {
     const row = document.createElement('div');
@@ -136,17 +145,13 @@
     name.value = item.name || '';
     name.placeholder = 'Tên ngành hàng';
     name.setAttribute('aria-label', 'Tên ngành hàng nhập tay');
-    const group = document.createElement('select');
-    group.setAttribute('aria-label', 'Nhóm thi đua');
-    group.add(new Option('Thường', 'regular'));
-    group.add(new Option('Vượt trội', 'advanced'));
-    group.value = item.group || 'regular';
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '×';
     remove.className = 'roster-remove';
     remove.setAttribute('aria-label', 'Bỏ ngành hàng');
     remove.onclick = () => {
+      rosterEdited = true;
       row.remove();
       if (!rosterCategoryList.children.length) addRosterCategory().focus();
     };
@@ -155,27 +160,48 @@
     add.textContent = '+';
     add.className = 'roster-add';
     add.setAttribute('aria-label', 'Thêm ngành hàng');
-    add.onclick = () => addRosterCategory({}, row).focus();
-    row.append(name, group, add, remove);
+    add.onclick = () => {
+      rosterEdited = true;
+      addRosterCategory({}, row).focus();
+    };
+    row.append(name, add, remove);
     if (after) after.after(row);
     else rosterCategoryList.append(row);
     return name;
   }
-  document.addEventListener('bi:account-changed', event => {
-    if (event.detail === rosterOwner) return;
-    rosterOwner = event.detail;
-    roster = [];
-    rosterCategories = [];
-    rosterEnabled = false;
-    if (rosterOwner) try {
-      const saved = JSON.parse(localStorage.getItem(rosterStorage + rosterOwner) || 'null');
-      if (Array.isArray(saved?.rows) && Array.isArray(saved?.categories)) {
-        roster = saved.rows;
-        rosterCategories = saved.categories;
-        rosterEnabled = saved.enabled === true;
-      }
-    } catch {}
-    panel.querySelector('[data-roster]').hidden = !rosterOwner;
+  function rosterData(value) {
+    if (!Array.isArray(value?.rows) || !Array.isArray(value?.categories) ||
+      !value.rows.every(person => typeof person?.id === 'string' && typeof person.name === 'string') ||
+      !value.categories.every(item => typeof item?.name === 'string')) return null;
+    return { rows: value.rows.map(({ id, name }) => ({ id, name })),
+      categories: value.categories.map(({ name }) => ({ name })), enabled: value.enabled === true };
+  }
+
+  function readStoredRoster() {
+    try {
+      const stored = JSON.parse(localStorage.getItem(rosterStorage + rosterOwner) || 'null');
+      const data = rosterData(stored);
+      return data ? { data, sync: stored.sync } : null;
+    } catch { return null; }
+  }
+
+  function cacheRoster(data, sync) {
+    rosterLocal = { data, sync };
+    try {
+      localStorage.setItem(rosterStorage + rosterOwner, JSON.stringify({ ...data, sync }));
+      return true;
+    } catch { return false; }
+  }
+
+  function applyRoster(data) {
+    roster = data?.rows ?? [];
+    rosterCategories = data?.categories ?? [];
+    rosterEnabled = data?.enabled === true;
+    canvas.hidden = true;
+  }
+
+  function renderRoster(data) {
+    applyRoster(data);
     field('useRoster').checked = rosterEnabled;
     field('rosterText').value = roster.map(person => `${person.id} | ${person.name}`).join('\n');
     rosterCategoryList.replaceChildren();
@@ -183,12 +209,68 @@
       for (const item of rosterCategories) addRosterCategory(item);
       if (!rosterCategories.length) addRosterCategory();
     }
-    panel.querySelector('[data-roster-status]').textContent = '';
+  }
+
+  async function syncRoster() {
+    if (!rosterOwner || rosterEdited || rosterSave.disabled) return;
+    const owner = rosterOwner;
+    const version = rosterVersion;
+    const local = rosterLocal;
+    rosterSave.disabled = true;
+    rosterStatus.textContent = 'Đang tải danh sách theo tài khoản…';
+    try {
+      const raw = await BIAccount.readRoster(owner);
+      if (version !== rosterVersion) return;
+      if (rosterEdited) {
+        rosterStatus.textContent = 'Bấm Lưu danh sách để đồng bộ các chỉnh sửa.';
+        return;
+      }
+      const remote = rosterData(raw);
+      if (raw !== null && !remote) throw new Error('Danh sách đã lưu không hợp lệ.');
+      const hasLocalData = Boolean(local?.data.rows.length || local?.data.categories.length);
+      if (remote) {
+        const matches = JSON.stringify(remote) === JSON.stringify(local?.data);
+        if (!matches && (local?.sync === 'pending' || (!local?.sync && hasLocalData))) {
+          rosterStatus.textContent = 'Danh sách trên thiết bị khác bản tài khoản. Bấm Lưu danh sách nếu muốn cập nhật tài khoản bằng bản này.';
+          return;
+        }
+        if (!matches) renderRoster(remote);
+        cacheRoster(remote, 'cloud');
+        rosterStatus.textContent = 'Đã tải danh sách từ tài khoản.';
+      } else if (local?.sync !== 'cloud' && (hasLocalData || local?.sync === 'pending')) {
+        await BIAccount.saveRoster(owner, local.data);
+        if (version !== rosterVersion) return;
+        cacheRoster(local.data, 'cloud');
+        rosterStatus.textContent = 'Đã đồng bộ danh sách cũ vào tài khoản.';
+      } else {
+        rosterStatus.textContent = hasLocalData ? 'Bấm Lưu danh sách để đồng bộ lại bản trên thiết bị.' : '';
+      }
+    } catch {
+      if (version === rosterVersion) rosterStatus.textContent = 'Chưa tải được danh sách từ tài khoản. Mở lại mục này để thử lại.';
+    } finally {
+      if (version === rosterVersion) rosterSave.disabled = false;
+    }
+  }
+
+  rosterEditor.addEventListener('input', () => { rosterEdited = true; });
+  rosterEditor.addEventListener('toggle', () => { if (rosterEditor.open) syncRoster(); });
+  window.addEventListener('focus', () => { if (rosterEditor.open) syncRoster(); });
+  window.addEventListener('online', syncRoster);
+  document.addEventListener('bi:account-changed', event => {
+    if (event.detail === rosterOwner) return;
+    rosterOwner = event.detail;
+    rosterVersion++;
+    rosterEdited = false;
+    rosterLocal = rosterOwner ? readStoredRoster() : null;
+    rosterEditor.hidden = !rosterOwner;
+    rosterSave.disabled = false;
+    renderRoster(rosterLocal?.data);
+    rosterStatus.textContent = '';
     updateType();
+    queueMicrotask(syncRoster);
   });
-  panel.querySelector('[data-save-roster]').onclick = () => {
-    if (!rosterOwner) return;
-    const status = panel.querySelector('[data-roster-status]');
+  rosterSave.onclick = async () => {
+    if (!rosterOwner || rosterSave.disabled) return;
     const input = field('rosterText').value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
     const entries = [];
     const ids = new Set();
@@ -196,30 +278,42 @@
       const parts = line.split('|').map(part => part.trim());
       const [id, name] = parts;
       if (parts.length !== 2 || !/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(id) || !name || ids.has(id.toLowerCase())) {
-        status.textContent = `Dòng ${index + 1} cần mã NV duy nhất và họ tên.`;
+        rosterStatus.textContent = `Dòng ${index + 1} cần mã NV duy nhất và họ tên.`;
         return;
       }
       ids.add(id.toLowerCase());
       entries.push({ id, name });
     }
-    const categories = Array.from(rosterCategoryList.children, row => ({
-      name: row.querySelector('input').value.trim(), group: row.querySelector('select').value,
-    })).filter(item => item.name);
+    const categories = Array.from(rosterCategoryList.children, row => ({ name: row.querySelector('input').value.trim() }))
+      .filter(item => item.name);
     if (new Set(categories.map(item => normalizeName(item.name))).size !== categories.length) {
-      status.textContent = 'Danh sách NH có tên bị trùng.';
+      rosterStatus.textContent = 'Danh sách NH có tên bị trùng.';
       return;
     }
     if (field('useRoster').checked && (!entries.length || !categories.length)) {
-      status.textContent = 'Nhập ít nhất một nhân viên và một ngành hàng để bật bộ lọc.';
+      rosterStatus.textContent = 'Nhập ít nhất một nhân viên và một ngành hàng để bật bộ lọc.';
       return;
     }
-    roster = entries;
-    rosterCategories = categories;
-    rosterEnabled = field('useRoster').checked;
-    try { localStorage.setItem(rosterStorage + rosterOwner, JSON.stringify({ rows: roster, categories: rosterCategories, enabled: rosterEnabled })); }
-    catch { status.textContent = 'Đã áp dụng trong phiên này. Thiết bị chưa lưu được danh sách.'; canvas.hidden = true; return; }
-    canvas.hidden = true;
-    status.textContent = rosterEnabled ? `Đã bật bộ lọc cho ${roster.length} nhân viên.` : 'Đã lưu danh sách. Bộ lọc đang tắt.';
+    const owner = rosterOwner;
+    const version = rosterVersion;
+    const data = { rows: entries, categories, enabled: field('useRoster').checked };
+    const saved = cacheRoster(data, 'pending');
+    applyRoster(data);
+    rosterEdited = false;
+    rosterSave.disabled = true;
+    rosterStatus.textContent = 'Đang đồng bộ danh sách…';
+    try {
+      await BIAccount.saveRoster(owner, data);
+      if (version !== rosterVersion) return;
+      cacheRoster(data, 'cloud');
+      rosterStatus.textContent = data.enabled ? `Đã đồng bộ danh sách và bật bộ lọc cho ${entries.length} nhân viên.` :
+        'Đã đồng bộ danh sách. Bộ lọc đang tắt.';
+    } catch {
+      if (version === rosterVersion) rosterStatus.textContent = saved ? 'Đã lưu trên thiết bị. Bấm Lưu danh sách để thử đồng bộ lại.' :
+        'Đã áp dụng trong phiên này. Bấm Lưu danh sách để thử lưu lại.';
+    } finally {
+      if (version === rosterVersion) rosterSave.disabled = false;
+    }
   };
   const categoryLists = ['categories', 'monthlyCategories', 'detail'];
   function renameCategory(snapshot, previous, name) {
@@ -247,12 +341,9 @@
         if (normalizeName(label) === key) snapshot.categoryAliases[alias] = name;
       }
       snapshot.categoryAliases[key] = name;
-      if (snapshot.categoryGroups[key]) snapshot.categoryGroups[next] = snapshot.categoryGroups[key];
       snapshot.hiddenCategories = [...new Set(snapshot.hiddenCategories.map(item => item === key ? next : item))];
     }
   }
-  const categoryGroups = () => Object.fromEntries(Array.from(competition.querySelectorAll('select'), input =>
-    [input.dataset.category, input.value]));
   const categoryNames = snapshot => Array.from(new Map(
     [...(snapshot.monthlyCategories || []), ...snapshot.categories, ...snapshot.detail]
       .filter(row => row.name).map(row => [normalizeName(row.name), row.name])
@@ -273,13 +364,6 @@
         restore(latest);
       });
       row.insertCell().append(label);
-      const input = document.createElement('select');
-      input.dataset.category = normalizeName(name);
-      input.setAttribute('aria-label', `Nhóm thi đua của ${name}`);
-      input.add(new Option('Thi đua thường', 'regular'));
-      input.add(new Option('Thi đua vượt trội', 'advanced'));
-      input.value = snapshot.categoryGroups?.[input.dataset.category] === 'advanced' ? 'advanced' : 'regular';
-      row.insertCell().append(input);
       const visible = document.createElement('input');
       visible.type = 'checkbox';
       visible.dataset.visibleCategory = normalizeName(name);
@@ -370,18 +454,26 @@
   });
   panel.querySelectorAll('[data-add]').forEach(button => button.onclick = () => addRow(button.dataset.add));
   function capture() {
+    const realtime = readTotals('realtime');
+    if (realtimeTarget.dataset.automatic) realtime.target = null;
     return { chosen: choice.value, people: rows('people'), categories: rows('categories'), detail: rows('detail'),
-      peopleLayout: field('peopleLayout').value, categoryGroups: categoryGroups(),
+      peopleLayout: field('peopleLayout').value,
       categoryAliases: { ...categoryAliases },
       hiddenCategories: Array.from(competition.querySelectorAll('[data-visible-category]:not(:checked)'), item => item.dataset.visibleCategory),
       monthlyCategories: rows('monthly'),
-      store: readTotals('store'), realtime: { ...readTotals('realtime'), time: field('realtimeTime').value },
+      store: readTotals('store'), realtime: { ...realtime, monthlyTarget: parseReportNumber(realtimeMonth.value),
+        sourceTarget: realtimeSourceTarget, time: field('realtimeTime').value },
       goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
         key, key === 'dayGoal' && dayGoal.dataset.automatic ? '' : field(key).type === 'checkbox' ? field(key).checked : field(key).value,
       ])) };
   }
   function readTotals(kind) {
     return Object.fromEntries(Object.keys(totals[kind]).map(key => [key, parseReportNumber(field(`${kind}_${key}`).value)]));
+  }
+
+  function realtimeMonthlyTarget(snapshot) {
+    return Object.hasOwn(snapshot.realtime ?? {}, 'monthlyTarget') ? snapshot.realtime.monthlyTarget :
+      snapshot.chosen === 'realtime' ? snapshot.store?.target : null;
   }
 
   function targetAllocation(target, goals, date) {
@@ -405,14 +497,12 @@
   }
 
   function updateGoalFields() {
-    for (const [mode, name] of [['day','showDay'], ['week','showWeek']]) {
-      const group = panel.querySelector(`[data-goal-fields="${mode}"]`);
-      group.hidden = !field(name).checked;
-      for (const control of group.querySelectorAll('input, button')) control.disabled = group.hidden;
-    }
+    const weekFields = panel.querySelector('[data-goal-fields="week"]');
+    weekFields.hidden = !field('showWeek').checked;
+    for (const control of weekFields.querySelectorAll('input, button')) control.disabled = weekFields.hidden;
     const weekly = choice.value === 'store' && field('showWeek').checked;
     for (const element of panel.querySelectorAll('[data-day-allocation]')) {
-      element.hidden = weekly;
+      element.hidden = weekly || Boolean(element.dataset.template && element.dataset.template !== choice.value);
       const control = element.querySelector('input');
       if (control) control.disabled = weekly;
     }
@@ -420,19 +510,30 @@
 
   function showTargetAllocation(event) {
     const settings = Object.fromEntries(['expectedPercent', 'weekdayWeight', 'weekendWeight'].map(key => [key, field(key).value]));
-    const allocation = targetAllocation(parseReportNumber(field('store_target').value), settings, readReportDate());
+    const date = readReportDate();
+    const storeTarget = parseReportNumber(field('store_target').value);
+    const monthTarget = parseReportNumber(realtimeMonth.value);
+    const storeAllocation = targetAllocation(storeTarget, settings, date);
+    const realtimeAllocation = targetAllocation(monthTarget, settings, date);
+    const isRealtime = choice.value === 'realtime';
+    const allocation = isRealtime ? realtimeAllocation : storeAllocation;
     const preview = panel.querySelector('[data-target-preview]');
     const fmt = value => formatInputNumber(Number(value.toFixed(2)));
-    if (event?.target !== dayGoal && (!dayGoal.value.trim() || dayGoal.dataset.automatic)) {
-      dayGoal.value = allocation ? fmt(allocation.amount) : '';
-      dayGoal.dataset.automatic = 'true';
+    for (const [input, amount] of [[dayGoal, storeAllocation?.amount], [realtimeTarget, realtimeAllocation?.amount ?? realtimeSourceTarget]]) {
+      if (event?.target === input || (input.value.trim() && !input.dataset.automatic)) continue;
+      input.value = formatInputNumber(roundAmount(amount));
+      input.dataset.automatic = 'true';
     }
     preview.textContent = allocation
       ? `Ngày thường ${fmt(allocation.weekday)} tr · T7 và CN ${fmt(allocation.weekend)} tr · Target ngày chốt ${fmt(allocation.amount)} tr`
-      : 'Nhập target tháng, kỳ vọng và trọng số hợp lệ để tính target ngày.';
+      : (isRealtime ? monthTarget : storeTarget) > 0
+        ? 'Kiểm tra ngày báo cáo, kỳ vọng và trọng số để tính target ngày.'
+        : isRealtime ? 'Nhập Target tháng để tự tính target ngày.' : 'Quét ảnh Lũy kế siêu thị hoặc nhập Target tháng để tự tính target ngày.';
   }
-  dayGoal.addEventListener('input', () => { delete dayGoal.dataset.automatic; });
-  dayGoal.addEventListener('change', () => showTargetAllocation());
+  for (const input of [dayGoal, realtimeTarget]) {
+    input.addEventListener('input', () => { delete input.dataset.automatic; });
+    input.addEventListener('change', () => showTargetAllocation());
+  }
   for (const [name, other] of [['showDay','showWeek'], ['showWeek','showDay']]) {
     field(name).addEventListener('change', () => {
       if (field(name).checked) field(other).checked = false;
@@ -453,6 +554,7 @@
       const input = field(`${kind}_${key}`);
       if (input) input.value = formatInputNumber(value);
     }
+    realtimeMonth.value = formatInputNumber(realtimeMonthlyTarget(snapshot));
     for (const [key, value] of Object.entries(snapshot.goals || {})) {
       const input = field(key);
       if (input?.type === 'checkbox') input.checked = value;
@@ -460,6 +562,9 @@
     }
     dayGoal.value = snapshot.goals?.dayGoal ?? '';
     delete dayGoal.dataset.automatic;
+    realtimeTarget.value = formatInputNumber(snapshot.realtime?.target);
+    delete realtimeTarget.dataset.automatic;
+    realtimeSourceTarget = snapshot.realtime?.sourceTarget ?? null;
     if (field('showDay').checked) field('showWeek').checked = false;
     if (Object.hasOwn(titles, snapshot.chosen)) choice.value = snapshot.chosen;
     showCompetition(snapshot);
@@ -470,9 +575,12 @@
       ? snapshot.categoryAliases[normalizeName(label)] : label;
     if (result.kind === 'store' || result.kind === 'realtime') {
       const editable = { ...result.values };
-      if (result.kind === 'realtime') delete editable.target;
-      else delete editable.loan;
-      if (result.kind === 'realtime' && result.sourceTime) editable.time = result.sourceTime;
+      if (result.kind === 'realtime') {
+        editable.sourceTarget = editable.target ?? null;
+        delete editable.target;
+        delete editable.monthlyTarget;
+        if (result.sourceTime) editable.time = result.sourceTime;
+      } else delete editable.loan;
       Object.assign(snapshot[result.kind], editable);
       return;
     }
@@ -652,6 +760,7 @@
   const section = (title, headers, rows, percentages = []) => ({ title, headers, rows, percentages });
   const divide = (n, d) => Number.isFinite(n) && d > 0 ? n / d : null;
   const rank = value => Number.isFinite(value) ? value : -Infinity;
+  const byShopCompletion = (a, b) => rank(b?.projected) - rank(a?.projected) || 0;
 
   function employeeReports(snapshot, people) {
     const labels = snapshot.manualCategoryNames || categoryNames(snapshot);
@@ -660,21 +769,19 @@
     const shops = new Map((snapshot.monthlyCategories || []).map(row => [normalizeName(row.name), row]));
     const values = row => [row?.target, row?.actual, pct(row?.projected)];
     const nameOf = person => [person.id, person.name].filter(Boolean).join(' - ');
-    const groups = [['regular', 'Thi đua thường'], ['advanced', 'Thi đua vượt trội']];
     const cards = people.map(person => ({ blocks: [
       section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% dự kiến', 'DT trả chậm', '% trả chậm', 'Lượt bill', '% bán kèm'],
         [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate), person.bill, pct(person.attachment)]], [2, 4, 6]),
-      ...groups.map(([group, name]) => section(name, ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
-        labels.filter(label => (snapshot.categoryGroups?.[normalizeName(label)] || 'regular') === group)
-          .map(label => [label, ...values(person.id ? details.get(`${person.id}:${normalizeName(label)}`) : null)]), [3]))
-        .filter(block => block.rows.length),
+      ...(labels.length ? [section('Thi đua ngành hàng', ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
+        labels.map(label => [label, ...values(person.id ? details.get(`${person.id}:${normalizeName(label)}`) : null)]), [3])] : []),
       ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
     ] }));
     const includeShop = Array.from(shops.values()).some(row => Number.isFinite(row.actual) || Number.isFinite(row.target));
     const headings = people.map(nameOf);
     if (includeShop) headings.push('Tổng siêu thị');
     const headers = ['STT', 'Ngành hàng', ...headings.flatMap(() => ['Target', 'Lũy kế', '% dự kiến'])];
-    const matrix = section('Theo dõi thi đua ngành hàng', headers, labels.map((label, index) => {
+    const orderedLabels = [...labels].sort((a, b) => byShopCompletion(shops.get(normalizeName(a)), shops.get(normalizeName(b))));
+    const matrix = section('Theo dõi thi đua ngành hàng', headers, orderedLabels.map((label, index) => {
       const key = normalizeName(label);
       const metrics = people.flatMap(person => values(person.id ? details.get(`${person.id}:${key}`) : null));
       if (includeShop) metrics.push(...values(shops.get(key)));
@@ -687,6 +794,7 @@
   }
 
   function buildReport(snapshot, date) {
+    const allCompetitionRows = snapshot.detail;
     const hidden = new Set(snapshot.hiddenCategories || []);
     snapshot = { ...snapshot };
     for (const list of categoryLists) {
@@ -696,7 +804,6 @@
       const allowedIds = new Set(roster.map(person => person.id.toLowerCase()));
       const permitted = new Set(rosterCategories.map(item => normalizeName(item.name)));
       snapshot.manualCategoryNames = rosterCategories.filter(item => !hidden.has(normalizeName(item.name))).map(item => item.name);
-      snapshot.categoryGroups = Object.fromEntries(rosterCategories.map(item => [normalizeName(item.name), item.group]));
       const existing = new Map(snapshot.people.map(person => [person.id.toLowerCase(), person]));
       snapshot.people = roster.map(person => {
         const scanned = existing.get(person.id.toLowerCase());
@@ -709,14 +816,14 @@
     }
     const type = snapshot.chosen;
     const people = snapshot.people.filter(person => isStaff(person.id));
-    if (!rosterEnabled) people.sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
-    const allocation = targetAllocation(snapshot.store.target, snapshot.goals, date);
+    if (type === 'store' || !rosterEnabled) people.sort((a, b) => rank(b.revenue) - rank(a.revenue) || a.name.localeCompare(b.name, 'vi'));
+    const allocation = targetAllocation(type === 'realtime' ? realtimeMonthlyTarget(snapshot) : snapshot.store.target, snapshot.goals, date);
     const names = new Map(people.map(person => [person.id, person.name]));
     if (type === 'people') return employeeReports(snapshot, people);
     if (type === 'realtime') {
       const totals = snapshot.realtime;
-      const target = totals.target ?? allocation?.amount;
-      const revenue = Number.isFinite(totals.actual) ? totals.actual + (totals.loan ?? 0) : null;
+      const target = roundAmount(totals.target ?? allocation?.amount ?? totals.sourceTarget);
+      const revenue = totals.actual;
       const time = totals.time?.replace(/^(\d{2}):(\d{2})$/, "$1h$2'");
       const daily = snapshot.detail.filter(row => row.basis === 'daily' && isStaff(row.id));
       const blocks = [
@@ -730,31 +837,39 @@
       if (daily.length) blocks.push(section('Ngành hàng từng nhân viên theo ngày',
         ['User', 'Nhân viên', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày', '% dự kiến'],
         daily.map(row => [row.id, names.get(row.id), row.name, row.target, row.actual, pct(row.completion), pct(row.projected)]), [5, 6]));
-      return [{ name: titles.realtime, blocks }];
+      return [{ name: titles.realtime, blocks, revenueSummary: 'realtime' }];
     }
     const v = snapshot.store;
     const goal = snapshot.goals;
+    const monthlyCategories = [...snapshot.monthlyCategories].sort(byShopCompletion);
+    const trackedCategories = new Set((rosterCategories.length ? rosterCategories.map(item => item.name) : categoryNames(snapshot)).map(normalizeName));
+    const achievedByEmployee = new Map();
+    for (const row of allCompetitionRows) {
+      const key = normalizeName(row.name);
+      if (!row.id || row.basis !== 'monthly' || !trackedCategories.has(key) || rank(row.projected) < 100) continue;
+      const id = row.id.toLowerCase();
+      if (!achievedByEmployee.has(id)) achievedByEmployee.set(id, new Set());
+      achievedByEmployee.get(id).add(key);
+    }
     const blocks = [
       section('Doanh thu lũy kế', ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'],
         [[v.actual, v.loan, v.target, v.forecast, pct(v.forecastRate)]], [4]),
       section('Hiệu quả kinh doanh', ['SSG lũy kế', 'Tỷ trọng trả chậm'], [[pct(v.ssg), pct(v.installment)]], [0, 1]),
-      section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH đạt / không đạt'],
+      section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH'],
         people.map((person, index) => {
-          const relevant = snapshot.detail.filter(row => person.id && row.id === person.id && Number.isFinite(row.projected));
-          const measured = relevant.some(row => row.basis === 'monthly') ? relevant.filter(row => row.basis === 'monthly') : relevant;
-          const achieved = measured.filter(row => row.projected >= 100).length;
+          const achieved = achievedByEmployee.get(person.id?.toLowerCase())?.size ?? 0;
           return [index + 1, person.id, person.name, person.revenue, person.deferred,
-            measured.length ? `${achieved} / ${measured.length - achieved}` : null];
+            trackedCategories.size ? `${achieved} / ${trackedCategories.size}` : null];
         })),
       section('Ngành hàng siêu thị lũy kế', ['Ngành hàng', 'Target tháng', 'Lũy kế', '% dự kiến'],
-        (snapshot.monthlyCategories || []).map(row => [row.name, row.target, row.actual, pct(row.projected)]), [3]),
+        monthlyCategories.map(row => [row.name, row.target, row.actual, pct(row.projected)]), [3]),
     ];
     if (goal.showDay) {
       const amount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
       blocks.push(section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[roundAmount(amount), Number.isFinite(amount) ? roundAmount(amount * 0.35) : null]]));
       const [year, month] = date.split('-').map(Number);
       const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-      const categoryGoals = (snapshot.monthlyCategories || []).filter(row => Number.isFinite(row.target));
+      const categoryGoals = monthlyCategories.filter(row => Number.isFinite(row.target));
       if (categoryGoals.length) blocks.push(section('Mục tiêu ngày theo ngành hàng', ['Ngành hàng', 'Target NH/ngày'],
         categoryGoals.map(row => [row.name, roundAmount(row.target / daysInMonth)])));
     }
@@ -771,7 +886,7 @@
       blocks.push(section('Mục tiêu còn lại đến cuối tháng', ['Cần đạt thêm', 'Số ngày còn lại', 'Bình quân/ngày'],
         [[remaining, days, divide(remaining, days)]]));
     }
-    return [{ name: titles.store, blocks }];
+    return [{ name: titles.store, blocks, revenueSummary: 'store' }];
   }
 
   function createExcel(snapshot, name, date) {
@@ -785,6 +900,99 @@
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
   }
+
+  const revenueSummaryHeight = 321;
+
+  function drawRevenueSummary(context, left, top, width, kind, blocks) {
+    const realtime = kind === 'realtime';
+    const [summary, efficiency] = blocks;
+    const [values] = summary.rows;
+    const [actual, first, second, forecast, fifth, sixth, seventh] = values;
+    const target = realtime ? first : second;
+    const rate = realtime ? second : fifth;
+    const notes = realtime ? [
+      ['TT vs TB 3 tháng', fifth, 'trend'], ['SSG hôm nay', sixth, 'trend'], ['Tỷ trọng trả chậm', seventh, 'percent'],
+    ] : [
+      ['DT QĐ khoản vay', first, 'money'], ['SSG lũy kế', efficiency.rows[0][0], 'trend'], ['Tỷ trọng trả chậm', efficiency.rows[0][1], 'percent'],
+    ];
+    const hero = 230, height = revenueSummaryHeight;
+    const primary = left + 42, middle = left + width * 0.42;
+    const progress = left + width - 318;
+    const ink = '#d5e5fc';
+    const paint = (color, x, y, w, h) => { context.fillStyle = color; context.fillRect(x, y, w, h); };
+    function roundPath(x, y, w, h, radius) {
+      context.beginPath();
+      context.roundRect(x, y, w, h, radius);
+    }
+    function text(value, x, y, size, color, weight = 600, limit) {
+      context.fillStyle = color;
+      context.font = `${weight} ${size}px Segoe UI, sans-serif`;
+      context.textBaseline = 'top';
+      if (limit) context.fillText(value, x, y, limit);
+      else context.fillText(value, x, y);
+      return Math.min(context.measureText(value).width, limit ?? Infinity);
+    }
+    function money(value, x, y, size, unit, limit) {
+      const amount = formatInputNumber(roundAmount(value));
+      const amountWidth = text(amount || '—', x, y, size, '#fff', 700, limit);
+      if (amount) text(unit, x + amountWidth + 10, y + size * 0.53, size > 40 ? 20 : 16, ink);
+    }
+    const percent = value => Number.isFinite(value) ? formatInputNumber(roundAmount(value * 100)) + '%' : '—';
+
+    context.save();
+    roundPath(left, top, width, height, 18);
+    context.clip();
+    paint('#fff', left, top, width, height);
+    const shade = context.createLinearGradient(left, top, left + width, top + hero);
+    shade.addColorStop(0, realtime ? '#092753' : '#102748');
+    shade.addColorStop(1, realtime ? '#104580' : '#19417a');
+    paint(shade, left, top, width, hero);
+    paint(realtime ? '#57ddcf' : '#8caefc', left, top, 7, hero);
+    text(summary.title, primary, top + 31, 32, '#fff', 700);
+    text(realtime && summary.headers[0] !== summary.title ? summary.headers[0] : 'Doanh thu quy đổi', primary, top + 83, 16, ink);
+    money(actual, primary, top + 110, 74, 'triệu đồng', middle - primary - 116);
+
+    paint('#52729b', middle, top + 41, 1, 146);
+    text(realtime ? 'Target ngày' : 'Target tháng', middle + 27, top + 51, 16, ink);
+    money(target, middle + 27, top + 73, 31, 'triệu', progress - middle - 98);
+    text('Doanh thu dự kiến', middle + 27, top + 125, 16, ink);
+    money(forecast, middle + 27, top + 147, 31, 'triệu', progress - middle - 98);
+
+    roundPath(progress, top + 42, 281, 142, 14);
+    context.fillStyle = '#ffffff12';
+    context.fill();
+    context.strokeStyle = '#6b8bb0';
+    context.lineWidth = 1;
+    context.stroke();
+    text(realtime ? '% hoàn thành Target ngày' : '% hoàn thành dự kiến', progress + 22, top + 64, 16, ink);
+    const progressColor = !Number.isFinite(rate) ? ink : rate >= 1 ? '#81f1c1' : '#ffb9bf';
+    text(percent(rate), progress + 22, top + 91, 46, progressColor, 700, 236);
+    roundPath(progress + 22, top + 157, 237, 7, 3.5);
+    context.fillStyle = '#597ca5';
+    context.fill();
+    if (rate > 0) {
+      roundPath(progress + 22, top + 157, 237 * Math.min(1, rate), 7, 3.5);
+      context.fillStyle = progressColor;
+      context.fill();
+    }
+
+    const columnWidth = (width - 70) / notes.length;
+    notes.forEach(([label, value, unit], index) => {
+      const x = left + 36 + index * columnWidth;
+      if (index) paint('#dce6f3', x - 15, top + hero + 18, 1, 55);
+      text(label, x, top + hero + 20, 16, '#4b6383');
+      const amount = formatInputNumber(roundAmount(value));
+      const name = unit === 'money' ? amount ? `${amount} triệu` : '—' : `${unit === 'trend' && value > 0 ? '+' : ''}${percent(value)}`;
+      const color = unit !== 'trend' ? '#172f54' : value < 0 ? '#a23648' : value > 0 ? '#06704b' : '#172f54';
+      text(name, x, top + hero + 45, 24, color, 700, columnWidth - 30);
+    });
+    context.restore();
+    roundPath(left + 0.5, top + 0.5, width - 1, height - 1, 18);
+    context.strokeStyle = '#cfdced';
+    context.lineWidth = 1;
+    context.stroke();
+  }
+
   function drawReport(report, title, store, date) {
     const context = canvas.getContext('2d');
     const personal = report.layout === 'personal';
@@ -799,11 +1007,12 @@
       context.fillStyle = color;
       context.fillRect(x, top, w, h);
     });
-    const write = (value, x, top, color, size, bold = false) => commands.push(() => {
+    const write = (value, x, top, color, size, bold = false, limit) => commands.push(() => {
       context.fillStyle = color;
       context.font = `${bold ? 700 : 400} ${size}px Segoe UI, sans-serif`;
       context.textBaseline = 'top';
-      context.fillText(value, x, top);
+      if (limit) context.fillText(value, x, top, limit);
+      else context.fillText(value, x, top);
     });
     function wrap(value, limit, size, bold = false) {
       context.font = `${bold ? 700 : 400} ${size}px Segoe UI, sans-serif`;
@@ -827,11 +1036,17 @@
         return pieces;
       });
     }
-    paint('#083a8d', 0, 0, width, 92);
-    write(title.toLocaleUpperCase('vi'), margin, 10, '#fff', 25, true);
-    write(store, margin, 44, '#ffdf69', 19, true);
-    write(displayDate(date), width - 150, 46, '#fff', 18, true);
-    paint('#ffcf36', 0, 92, width, 5);
+    if (report.revenueSummary) {
+      write(store, margin, 25, '#122749', 23, true, width - 200);
+      write(displayDate(date), width - 143, 28, '#4b6383', 17, true);
+      y = 73;
+    } else {
+      paint('#083a8d', 0, 0, width, 92);
+      write(title.toLocaleUpperCase('vi'), margin, 10, '#fff', 25, true);
+      write(store, margin, 44, '#ffdf69', 19, true);
+      write(displayDate(date), width - 150, 46, '#fff', 18, true);
+      paint('#ffcf36', 0, 92, width, 5);
+    }
     function drawBlock(block, left, blockWidth) {
       paint('#083a8d', left, y, blockWidth, 31);
       write(block.title, left + 10, y + 4, '#fff', 17, true);
@@ -919,6 +1134,12 @@
       });
       y += height;
       drawRows(report.blocks[0], margin, content, matrixWidths);
+    } else if (report.revenueSummary) {
+      const top = y;
+      commands.push(() => drawRevenueSummary(context, margin, top, content, report.revenueSummary, report.blocks));
+      y += revenueSummaryHeight + 22;
+      const start = report.revenueSummary === 'store' ? 2 : 1;
+      for (const block of report.blocks.slice(start)) drawBlock(block, margin, content);
     } else {
       for (const block of report.blocks) drawBlock(block, margin, content);
     }
@@ -927,7 +1148,7 @@
     }
     canvas.width = width;
     canvas.height = y + 10;
-    context.fillStyle = '#f4f8fd';
+    context.fillStyle = report.revenueSummary ? '#edf3fa' : '#f4f8fd';
     context.fillRect(0, 0, width, canvas.height);
     commands.forEach(command => command());
     canvas.classList.toggle('matrix-canvas', matrix);

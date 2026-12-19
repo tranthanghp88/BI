@@ -47,6 +47,36 @@ test('reads both revenue columns, distinguishes forecast percent, and preserves 
   assert.equal(parseRevenueCards(left, right.replace('SSG liyké\n+33.9%', 'ở SSGlũykế\n+65.4%')).values.ssg, 65.4);
 });
 
+test('rereads the source card when OCR truncates a thousands group to two digits', async () => {
+  const words = [[93, 124, 478, 28, 'DT quy đổi'], [31, 99, 532, 39, '2,34'],
+    [93, 120, 671, 36, 'DT dự kiến'], [31, 130, 729, 39, '4,905']];
+  const tsv = words.map(([left, width, top, height, text], index) =>
+    [5, 1, index + 1, 1, 1, 1, left, top, width, height, 97, text].join('\t')).join('\n');
+  const scan = async confirmed => {
+    const regions = [];
+    const ocr = { recognize: async image => ({ data: {
+      tsv: image === 'full' ? tsv : '',
+      text: image === 'full' || image === 'left' ? words.map(row => row[4]).join('\n') :
+        image === 'right' ? '% HT target DT\n129.2%' : confirmed && image === 'retry-3' ? confirmed : '2,347',
+    } }) };
+    const result = await readOverviewImage(ocr, { image:'full', width:868, height:1885,
+      crop: async (box, scale) => {
+        if (box.top === 0) return box.left === 0 ? 'left' : 'right';
+        regions.push([box, scale]);
+        return `retry-${scale}`;
+      },
+    });
+    assert.deepEqual(regions.map(([, scale]) => scale), [2, 3]);
+    assert.ok(regions.every(([box]) => box.top <= 532 && box.top + box.height >= 571 && box.top + box.height < 671));
+    assert.equal(result.values.forecast, 4905);
+    return result;
+  };
+  assert.equal((await scan()).values.actual, 2347);
+  const conflicting = await scan('2,349');
+  assert.equal(conflicting.values.actual, null);
+  assert.match(conflicting.warning, /Cần kiểm tra DT quy đổi/);
+});
+
 test('reads daily realtime cards and leaves unavailable installment share blank', () => {
   const left = 'DT quy đổi\n36\nDT dự kiến ngày\n110\nTTvsTB3thóng\n-79.7%';
   const right = 'DT quy đổi khoản vay\n—\n% HT target ngày\n33.1%\nTarget ngày 108\nSSG hém nay\n-60.3%\nTỷ trọng trả chậm\n—';
@@ -57,7 +87,9 @@ test('reads daily realtime cards and leaves unavailable installment share blank'
   assert.equal(values.ssg, -60.3);
   assert.equal(values.installment, undefined);
   assert.equal(values.completion, 33.1);
-  assert.equal(values.target, undefined);
+  assert.equal(values.target, 108);
+  assert.equal(parseRealtimeCards(left, right.replace('33.1%\n', '').replace('Target ngày 108', 'Target ngày: 1,108 tr')).values.target, 1108);
+  assert.equal(parseRealtimeCards(left, right.replace('Target ngày 108', 'Dự kiến - target 3,796')).values.target, undefined);
   const blankPreserved = parseRealtimeCards(left, right.replace('Tỷ trọng trả chậm\n—', 'Tỷ trọng trả chậm\n19.25%'),
     { preserveBlank: true }).values;
   assert.equal(blankPreserved.loan, undefined);

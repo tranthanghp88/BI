@@ -41,6 +41,7 @@
 .dashboard-add { margin-top: 10px; }
 .dashboard .scope-check { display: flex; align-items: baseline; gap: 6px; color: #8b4d00; }
 .dashboard .overview-choice { display: grid; gap: 6px; max-width: 330px; }
+.dashboard .overview-choice[hidden] { display: none; }
 .dashboard fieldset, .dashboard [data-editor] { min-width: 0; border: 1px solid #dce3ea; border-radius: 8px; padding: 12px; }
 .dashboard legend, .dashboard [data-editor] summary { color: #243d58; font-weight: 600; }
 .dashboard [data-editor] summary { cursor: pointer; }
@@ -72,12 +73,12 @@
 }
 .roster-category-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(5.5rem, 7rem) 2.25rem 2.25rem;
+  grid-template-columns: minmax(0, 1fr) 2.25rem 2.25rem;
   align-items: center;
   gap: 6px;
   margin-block: 6px;
 }
-.roster-category-row input, .roster-category-row select { min-width: 0; width: 100%; }
+.roster-category-row input { min-width: 0; width: 100%; }
 .roster-category-row button { width: 100%; min-width: 0; min-height: 2.25rem; padding: 0; font-size: 1.25rem; font-weight: 700; }
 .roster-category-row .roster-add { color: #08783f; background: #e8f6ed; border: 1px solid #75ab89; }
 .roster-category-row .roster-remove { color: #b42337; background: #fde7e8; border: 1px solid #d996a0; }

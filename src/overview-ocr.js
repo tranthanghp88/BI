@@ -235,6 +235,44 @@ async function verifyExportedEmployeeIds(detail, width, height, ocr, crop) {
   detail.employees = detail.employees.filter(employee => !conflicts.has(employee.id) || retained.has(employee.id));
 }
 
+async function verifyRevenueAmounts(ocr, values, lines, width, height, crop) {
+  const unresolved = [];
+  for (const [key, label, title] of [
+    ['actual', /\bdt quy doi$/, 'DT quy đổi'], ['forecast', /\bdt du kien(?: ngay)?$/, 'DT dự kiến'],
+  ]) {
+    const heading = lines.find(line => line.left < width * 0.24 && line.right < width * 0.48 && label.test(normalize(line.text)));
+    if (!heading) continue;
+    const left = Math.round(width * 0.02), right = Math.round(width * 0.465);
+    const top = Math.round(heading.bottom + width * 0.014);
+    const bottom = Math.min(height, Math.round(heading.top + width * 0.12));
+    if (bottom <= top) continue;
+    const observed = lines.find(line => line.left >= left && line.right <= right && line.top >= top && line.bottom <= bottom &&
+      parseNumber(line.text) !== null);
+    const shortComma = /^[+-]?\d+,\d{1,2}$/.test(observed?.text || '');
+    if (!shortComma && (Number.isInteger(values[key]) || (observed && parseNumber(observed.text) === values[key]))) continue;
+
+    // A truncated thousands group can look like a valid decimal, even at high OCR confidence.
+    const box = { left, top, width: right - left, height: bottom - top };
+    const read = async scale => (await ocr.recognize(await crop(box, scale), {
+      tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,+-',
+    }, { text:true, tsv:true })).data;
+    const first = await read(2);
+    const second = await read(3);
+    const amount = parseNumber(first.text);
+    if (amount !== null && amount === parseNumber(second.text) &&
+      (!shortComma || !/^[+-]?\d+,\d{1,2}$/.test(second.text.trim()))) {
+      values[key] = amount;
+      rememberCell(values, key, box, second);
+    } else if (shortComma || values[key] == null) {
+      values[key] = null;
+      values.ocrEvidence ||= {};
+      values.ocrEvidence[key] = { box, raw: observed?.text, confidence: observed?.confidence };
+      unresolved.push(title);
+    }
+  }
+  return unresolved;
+}
+
 async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal, preprocess, onSource }) {
   const result = await ocr.recognize(image, {}, { tsv: true, text: true });
   const lines = linesFromTsv(result.data.tsv);
@@ -412,8 +450,10 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       .match(/c[aậ]p nh[aậ]t l[uú]c\s*[:：]?\s*(\d{1,2}):(\d{2})(?::\d{2})?/i);
     const sourceTime = updated && +updated[1] < 24 && +updated[2] < 60 ? `${updated[1].padStart(2,'0')}:${updated[2]}` : null;
     const summary = realtime ? parseRealtimeCards(...columns, { preserveBlank: true }) : parseRevenueCards(...columns);
-    return { kind: realtime ? 'realtime' : 'store', sourceTime, ...summary,
-      warning: summary.companyScope ? 'Ảnh ghi phạm vi Toàn công ty. Kiểm tra phạm vi trước khi xuất báo cáo siêu thị.' : '' };
+    const unresolved = await verifyRevenueAmounts(ocr, summary.values, lines, width, height, crop);
+    const warnings = [];
+    if (unresolved.length) warnings.push(`Cần kiểm tra ${unresolved.join(', ')} trên ảnh gốc.`);
+    return { kind: realtime ? 'realtime' : 'store', sourceTime, ...summary, warning: warnings.join(' ') };
   }
   throw new Error('Chưa nhận diện được mẫu ảnh nguồn.');
 }

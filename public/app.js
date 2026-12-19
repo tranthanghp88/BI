@@ -498,6 +498,182 @@ function addImages(incoming) {
   if (incoming.length) setStatus('');
 }
 
+$('reportImageGuideBtn').addEventListener('click', () => $('reportImageGuide').showModal());
+const shopDataPanel = $('shopDataPanel');
+const shopCode = $('shopCode');
+const shopName = $('shopName');
+const shopDataStatus = $('shopDataStatus');
+const reportShopCode = $('reportShopCode');
+let shopAccount;
+let savedShops;
+let shopRequest = 0;
+let shopLookup;
+let editingShopCode;
+const normalizeShopCode = value => value.normalize('NFKC').trim().toUpperCase();
+
+function renderSavedShops() {
+  const body = $('savedShopRows');
+  body.replaceChildren();
+  if (!savedShops?.size) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = 3;
+    cell.textContent = savedShops ? 'Chưa lưu siêu thị nào.' : 'Đang tải danh sách…';
+    return;
+  }
+  for (const [code, name] of savedShops) {
+    const row = body.insertRow();
+    row.insertCell().textContent = code;
+    row.insertCell().textContent = name;
+    const actions = row.insertCell();
+    actions.className = 'shop-actions';
+    for (const [label, action] of [['Sửa', () => {
+      if ($('saveShop').disabled) return;
+      editingShopCode = code;
+      shopCode.value = code;
+      shopName.value = name;
+      shopName.focus();
+    }], ['Xóa', async () => {
+      if ($('saveShop').disabled || !confirm(`Xóa siêu thị ${name} khỏi danh sách của bạn?`)) return;
+      if (!await updateSavedShops(shops => shops.delete(code))) return;
+      if (editingShopCode === code) { editingShopCode = undefined; shopCode.value = shopName.value = ''; }
+      if (normalizeShopCode(reportShopCode.value) === code) { reportShopCode.value = ''; showShopName(''); }
+      shopDataStatus.textContent = 'Đã xóa siêu thị.';
+    }]]) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'link-button';
+      button.textContent = label;
+      button.onclick = action;
+      actions.append(button);
+    }
+  }
+}
+
+async function updateSavedShops(change) {
+  const request = ++shopRequest;
+  const owner = shopAccount;
+  setShopDataBusy(true);
+  shopDataStatus.textContent = 'Đang lưu…';
+  try {
+    const rows = await BIAccount.readShops(owner);
+    if (request !== shopRequest || !shopDataPanel.open) return false;
+    const updated = new Map((rows || []).map(({ code, name }) => [code, name]));
+    change(updated);
+    const shops = Array.from(updated, ([code, name]) => ({ code, name }));
+    await BIAccount.saveShops(owner, shops);
+    if (request !== shopRequest || !shopDataPanel.open) return false;
+    savedShops = updated;
+    shopLookup = Promise.resolve(shops);
+    renderSavedShops();
+    return true;
+  } catch (error) {
+    if (request === shopRequest) shopDataStatus.textContent = error.message || 'Chưa lưu được danh sách. Hãy thử lại.';
+    return false;
+  } finally {
+    if (request === shopRequest) setShopDataBusy(false);
+  }
+}
+
+function showShopName(name) {
+  $('shopInput').value = name;
+  $('shopInput').dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+reportShopCode.addEventListener('input', async () => {
+  const owner = shopAccount;
+  const code = normalizeShopCode(reportShopCode.value);
+  showShopName('');
+  if (!owner || !code) return;
+  try {
+    shopLookup ??= BIAccount.readShops(owner);
+    const rows = await shopLookup;
+    if (owner === shopAccount && code === normalizeShopCode(reportShopCode.value)) {
+      const name = (rows || []).find(shop => shop.code === code)?.name;
+      showShopName(name || '');
+      reportShopCode.title = name ? '' : 'Mã kho chưa có trong danh sách của bạn.';
+    }
+  } catch {
+    if (owner === shopAccount) {
+      shopLookup = undefined;
+      reportShopCode.title = 'Chưa tải được danh sách siêu thị.';
+    }
+  }
+});
+
+function setShopDataBusy(busy) {
+  for (const id of ['shopCode', 'shopName', 'chooseShop', 'saveShop']) $(id).disabled = busy;
+}
+
+document.addEventListener('bi:account-changed', event => {
+  if (event.detail === shopAccount) return;
+  shopAccount = event.detail;
+  shopLookup = undefined;
+  reportShopCode.value = '';
+  reportShopCode.disabled = !shopAccount;
+  shopRequest++;
+  savedShops = undefined;
+  $('shopDataBtn').classList.toggle('hidden', !shopAccount);
+  shopDataPanel.close();
+});
+
+$('shopDataBtn').addEventListener('click', async () => {
+  const request = ++shopRequest;
+  shopCode.value = shopName.value = '';
+  editingShopCode = undefined;
+  shopDataStatus.textContent = 'Đang tải danh sách…';
+  savedShops = undefined;
+  renderSavedShops();
+  setShopDataBusy(true);
+  shopDataPanel.showModal();
+  try {
+    const rows = await BIAccount.readShops(shopAccount);
+    if (request !== shopRequest || !shopDataPanel.open) return;
+    if (rows !== null && !Array.isArray(rows)) throw new Error('Danh sách không hợp lệ.');
+    savedShops = new Map((rows || []).map(({ code, name }) => [code, name]));
+    renderSavedShops();
+    shopDataStatus.textContent = '';
+    setShopDataBusy(false);
+    shopCode.focus();
+  } catch {
+    if (request === shopRequest) {
+      $('savedShopRows').replaceChildren();
+      shopDataStatus.textContent = 'Chưa tải được danh sách. Đóng rồi mở lại để thử lại.';
+    }
+  }
+});
+
+shopCode.addEventListener('input', () => {
+  if (!editingShopCode) shopName.value = savedShops?.get(normalizeShopCode(shopCode.value)) || '';
+  shopDataStatus.textContent = '';
+});
+
+$('shopDataForm').addEventListener('submit', async event => {
+  event.preventDefault();
+  if (!shopAccount || !savedShops || $('saveShop').disabled) return;
+  const code = normalizeShopCode(shopCode.value);
+  if (!code) { shopCode.focus(); return; }
+  const saving = event.submitter?.value === 'save';
+  const name = saving ? shopName.value.trim() : savedShops.get(code);
+  if (!name) {
+    shopDataStatus.textContent = saving ? 'Nhập tên siêu thị để lưu.' : 'Chưa có mã này trong danh sách của bạn. Nhập tên rồi bấm Lưu và chọn.';
+    shopName.focus();
+    return;
+  }
+  if (saving) {
+    const previous = editingShopCode;
+    if (!await updateSavedShops(shops => {
+      if (previous && previous !== code) {
+        if (shops.has(code)) throw new Error('Mã kho này đã được dùng.');
+        shops.delete(previous);
+      }
+      shops.set(code, name);
+    })) return;
+  }
+  reportShopCode.value = code;
+  showShopName(name);
+  shopDataPanel.close();
+});
+
 $('imageInput').addEventListener('change', event => {
   addImages([...event.target.files]);
   event.target.value = '';
