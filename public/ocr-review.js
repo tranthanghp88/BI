@@ -13,10 +13,16 @@
   const format = value => value == null ? '' : typeof value === 'number' ? String(value).replace('.', ',') : value;
   const parse = (value, type) => {
     if (globalThis.BIWeb) return BIWeb.parseCell(value, type);
-    if (type === 'text') return /\p{L}/u.test(value) ? value : null;
-    if (type === 'id') return /^[a-z0-9][a-z0-9_-]{2,19}$/i.test(value) ? value : null;
-    const normalized = value.trim().replace(/%$/, '').replace(',', '.');
-    return /^[+-]?\d+(?:\.\d+)?$/.test(normalized) ? Number(normalized) : null;
+    const source = String(value ?? '').trim();
+    if (type === 'text') return /\p{L}/u.test(source) && source.length <= 160 ? source : null;
+    if (type === 'id') return /^[a-z0-9][a-z0-9_-]{2,19}$/i.test(source) ? source : null;
+    const cleaned = source.replace(/\s*(?:%|tr)\s*$/iu, '').replace(/^[−–—]/, '-').trim();
+    if (!/^[+-]?\d[\d.,]*$/.test(cleaned)) return null;
+    if (/^[+-]?\d+(?:\.\d+)?$/.test(cleaned)) return Number(cleaned);
+    if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(cleaned)) return Number(cleaned.replaceAll(',', ''));
+    if (/^[+-]?\d{1,3}(?:\.\d{3})+,\d+$/.test(cleaned)) return Number(cleaned.replaceAll('.', '').replace(',', '.'));
+    if (/^[+-]?\d+,\d{1,2}$/.test(cleaned)) return Number(cleaned.replace(',', '.'));
+    return null;
   };
   function settings() {
     return load(settingKey, { accept: 95, retry: 85 });

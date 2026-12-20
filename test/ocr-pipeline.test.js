@@ -1,8 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseObserved, validateRow, classify, safeThresholds } = require('../src/ocr-validator');
-const { filterGray, estimateSkew, decimalFromGray } = require('../src/ocr-preprocessor');
+const { filterGray, estimateSkew, decimalFromGray, isDarkRgba, normalizeForOcr } = require('../src/ocr-preprocessor');
 const { rereadCell } = require('../src/ocr-pipeline');
+const { parseExportedCompetition, chooseBestName, cleanMobileHeading, matchCategoryName } = require('../src/parser');
 const { verifyCell } = require('../src/ai-verification');
 
 test('validates observed values without using forecasts or filling unreadable values with zero', () => {
@@ -73,4 +74,167 @@ test('requests fixed Gemini output without an inferred value and rejects extra f
   await assert.rejects(verifyCell({image:png,type:'number'}, 'test-key', 'gemini-test', async()=>({
     ok:true, json:async()=>({candidates:[{content:{parts:[{text:'{"value":"7","other":"8"}'}]}}]}),
   })), /Invalid verification result/);
+});
+
+test('detects dark mode, suppresses light-mode watermarks, and preserves colored text ink', () => {
+  // Light-mode 4x1 strip: white bg, light gray watermark (230), orange text (245,158,11), dark charcoal (30)
+  const light = new Uint8Array([
+    255, 255, 255, 255,
+    230, 232, 235, 255,
+    245, 158, 11, 255,
+    30, 30, 30, 255,
+  ]);
+  assert.equal(isDarkRgba(light), false);
+  const normLight = normalizeForOcr(light);
+  assert.equal(normLight.dark, false);
+  assert.equal(normLight.gray[0], 255); // background stays white
+  assert.equal(normLight.gray[1], 255); // watermark erased to white
+  assert.ok(normLight.gray[2] < 25, 'orange text becomes dark ink');
+  assert.ok(normLight.gray[3] < 25, 'charcoal text stays dark');
+
+  // Dark-mode 4x1 strip: dark bg (20), dark bg (22), dark bg (24), bright orange text (245,158,11)
+  const dark = new Uint8Array([
+    20, 22, 26, 255,
+    22, 24, 28, 255,
+    24, 26, 30, 255,
+    245, 158, 11, 255,
+  ]);
+  assert.equal(isDarkRgba(dark), true);
+  const normDark = normalizeForOcr(dark);
+  assert.equal(normDark.dark, true);
+  assert.equal(normDark.gray[0], 255); // dark background inverted to white
+  assert.ok(normDark.gray[3] < 30, 'bright text inverted to dark ink');
+});
+
+test('votes across repeated employee names and strips corrupted badges and star icons', () => {
+  assert.equal(chooseBestName([
+    { text: 'Tran Văn Thắng', confidence: 90 },
+    { text: 'Trần Văn Thắng', confidence: 95 },
+    { text: 'Trần Văn Thắng', confidence: 96 },
+  ]), 'Trần Văn Thắng');
+  assert.equal(cleanMobileHeading('Y Tivi TCL Dpr'), 'Tivi TCL');
+  assert.equal(cleanMobileHeading('Bảo hiểm NCC Dĩ'), 'Bảo hiểm NCC');
+  assert.equal(cleanMobileHeading('Sim | sL'), 'Sim');
+
+  const lines = [
+    [16, 275, 18, 'BC Thi đua - Tháng 11/2026 - Lũy kế', 95],
+    [123, 225, 80, 'CHƯƠNG TRÌNH', 95],
+    [489, 541, 83, 'TARGET', 95],
+    [644, 806, 80, '% DỰ KIẾN HOÀN THÀNH', 95],
+    [26, 180, 118, '— T11 - Sim [St', 82],
+    [420, 445, 120, '63', 96], [533, 566, 120, '128', 97], [827, 866, 120, '59.1%', 95],
+    [81, 216, 155, '62117 - Tran Văn Thắng', 88],
+    [420, 445, 157, '15', 96], [533, 566, 157, '26', 96], [827, 866, 157, '69.2%', 95],
+    [26, 180, 210, 'Y T11 - Tivi TCL [DT', 88],
+    [420, 445, 212, '32.94', 96], [533, 566, 212, '31.00', 96], [827, 866, 212, '290.3%', 95],
+    [81, 216, 248, '62117 - Trần Văn Thắng', 96],
+    [420, 445, 250, '12.93', 96], [533, 566, 250, '5.17', 96], [827, 866, 250, '683.7%', 95],
+  ].map(([left, right, top, text, confidence]) => ({ left, right, top, bottom: top + 14, text, confidence }));
+
+  const parsed = parseExportedCompetition(lines, 993);
+  assert.equal(parsed.categories[0].label, 'Sim');
+  assert.equal(parsed.categories[0].unit, 'quantity');
+  assert.equal(parsed.categories[0].target, 128);
+  assert.equal(parsed.categories[1].label, 'Tivi TCL');
+  assert.equal(parsed.employees[0].name, 'Trần Văn Thắng');
+});
+
+test('routes numeric vs text cells to dedicated eng/vie workers and allows tr suffix on revenue', async () => {
+  const box = { left: 10, top: 20, width: 40, height: 12 };
+  const input = { preprocess: async () => 'img' };
+  let used = '';
+  const ocr = {
+    recognize: async () => { used = 'main'; return { data: { text: '', tsv: '' } }; },
+    eng: {
+      recognize: async (_, opts) => {
+        used = 'eng:' + opts.tessedit_char_whitelist;
+        return { data: { text: '332.8 tr', tsv: '' } };
+      },
+    },
+    vie: {
+      recognize: async () => {
+        used = 'vie';
+        return { data: { text: 'Trần Văn Thắng', tsv: '' } };
+      },
+    },
+  };
+  const rev = await rereadCell(ocr, input, { box, type: 'number', key: 'revenue', raw: '332.8 tr' });
+  assert.equal(rev.value, 332.8);
+  assert.match(used, /^eng:.*tr/);
+  const name = await rereadCell(ocr, input, { box, type: 'text', key: 'name' });
+  assert.equal(name.value, 'Trần Văn Thắng');
+  assert.equal(used, 'vie');
+});
+
+test('cleans trailing single-letter OCR badges and matches truncated long categories by ~15-char prefix', () => {
+  assert.equal(cleanMobileHeading('Máylocnước D'), 'Máy lọc nước');
+  assert.equal(cleanMobileHeading('Máylọocnước'), 'Máy lọc nước');
+  assert.equal(cleanMobileHeading('Đồnghồ & Smartwatch b'), 'Đồng hồ & Smartwatch');
+  assert.equal(cleanMobileHeading('Pong hd & Smartwatch'), 'Đồng hồ & Smartwatch');
+  assert.equal(cleanMobileHeading('Sim+ VAS pĩ'), 'SIM + VAS');
+  assert.equal(cleanMobileHeading('Vay tién mit & Mỡ thẻ'), 'Vay tiền mặt & Mở thẻ');
+
+  const userCategories = [
+    'Máy giặt, Máy sấy, Máy rửa chén',
+    'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm',
+    'Điện thoại OPPO',
+    'Điện thoại Vivo & Realme',
+    'Bảo hiểm tổng',
+    'Bảo hiểm NCC',
+    'Điều hòa Inverter công suất lớn 2 chiều',
+  ];
+  assert.equal(matchCategoryName('Máy giặt, Máy sấy, Máy rửa c', userCategories), 'Máy giặt, Máy sấy, Máy rửa chén');
+  assert.equal(matchCategoryName('Máy giặt, Máy sấy, Máy rifac', userCategories), 'Máy giặt, Máy sấy, Máy rửa chén');
+  assert.equal(matchCategoryName('Hút bụi / Máy Lọc KK / Hút Ẩm', userCategories), 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm');
+  assert.equal(matchCategoryName('Hút bụi J Máy Loc KK [ Hat Am', userCategories), 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm');
+  assert.equal(matchCategoryName('Điều hòa Inverter công su...', userCategories), 'Điều hòa Inverter công suất lớn 2 chiều');
+  assert.equal(matchCategoryName('Điện thoại OPPO', userCategories), 'Điện thoại OPPO');
+  assert.equal(matchCategoryName('Bảo hiểm tổng', userCategories), 'Bảo hiểm tổng');
+  assert.equal(matchCategoryName('Ngành hàng hoàn toàn mới', userCategories), 'Ngành hàng hoàn toàn mới');
+});
+
+test('colors Thi đua NH green at >= 50% and red below 50% in Excel export', async () => {
+  const ExcelJS = require('exceljs');
+  const { createDashboardWorkbook } = require('../src/export');
+  const buf = await createDashboardWorkbook({
+    title: 'Lũy kế siêu thị',
+    shop: '1596 PVĐ',
+    period: '',
+    date: '2026-12-19',
+    sheets: [{
+      name: 'Lũy kế siêu thị',
+      revenueSummary: 'store',
+      blocks: [
+        { title: 'Doanh thu lũy kế', headers: ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'], rows: [[2631, 1459, 3796, 4463, 1.176]], percentages: [4] },
+        { title: 'Hiệu quả kinh doanh', headers: ['SSG lũy kế', 'Tỷ trọng trả chậm'], rows: [[0.409, 0.554]], percentages: [0, 1] },
+        {
+          title: 'Doanh thu nhân viên siêu thị',
+          headers: ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH'],
+          rows: [
+            [1, '62051', 'Trần Đại Phước', 479, 315, '10 / 20'],
+            [2, '43201', 'Trần Thị Hiền', 486, 310, '9 / 20'],
+            [3, '183171', 'Tạ Minh Hùng', 286, 131, '10 / 19'],
+            [4, '234459', 'Nguyễn Tuấn Anh', 252, 85, '9 / 19'],
+          ],
+          percentages: [],
+        },
+      ],
+    }],
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(buf);
+  const sheet = wb.getWorksheet('Lũy kế siêu thị');
+  const colors = [];
+  sheet.eachRow(row => {
+    const val = row.getCell(6).value;
+    if (typeof val === 'string' && /^\d+\s*\/\s*\d+$/.test(val)) {
+      colors.push([val, row.getCell(6).font?.color?.argb, row.getCell(6).font?.bold]);
+    }
+  });
+  assert.deepEqual(colors, [
+    ['10 / 20', 'FF08783F', true],
+    ['9 / 20', 'FFBD2130', true],
+    ['10 / 19', 'FF08783F', true],
+    ['9 / 19', 'FFBD2130', true],
+  ]);
 });

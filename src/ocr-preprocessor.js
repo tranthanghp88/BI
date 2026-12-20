@@ -3,6 +3,57 @@ function grayscale(data) {
     data[i * 4] * 0.2126 + data[i * 4 + 1] * 0.7152 + data[i * 4 + 2] * 0.0722));
 }
 
+function isDarkRgba(data) {
+  const pixels = data.length / 4;
+  if (!pixels) return false;
+  const step = Math.max(1, Math.floor(pixels / 16000));
+  let sampled = 0, dark = 0;
+  for (let i = 0; i < pixels; i += step) {
+    const o = i * 4;
+    const lum = data[o] * 0.2126 + data[o + 1] * 0.7152 + data[o + 2] * 0.0722;
+    if (lum < 128) dark++;
+    sampled++;
+  }
+  return sampled > 0 && dark / sampled > 0.55;
+}
+
+function inkGrayscale(data, dark = false) {
+  const length = data.length / 4;
+  const out = new Uint8Array(length);
+  if (dark) {
+    for (let i = 0; i < length; i++) {
+      const o = i * 4;
+      const mx = Math.max(data[o], data[o + 1], data[o + 2]);
+      out[i] = 255 - mx;
+    }
+  } else {
+    for (let i = 0; i < length; i++) {
+      const o = i * 4;
+      out[i] = Math.min(data[o], data[o + 1], data[o + 2]);
+    }
+  }
+  return out;
+}
+
+const LIGHT_LUT = Uint8Array.from({ length: 256 }, (_, v) =>
+  v >= 224 ? 255 : Math.round(Math.pow(v / 224, 1.65) * 255));
+const DARK_LUT = Uint8Array.from({ length: 256 }, (_, v) =>
+  v >= 210 ? 255 : Math.round(v * 255 / 210));
+
+function stretchInk(gray, dark = false) {
+  const lut = dark ? DARK_LUT : LIGHT_LUT;
+  const out = new Uint8Array(gray.length);
+  for (let i = 0; i < gray.length; i++) out[i] = lut[gray[i]];
+  return out;
+}
+
+function normalizeForOcr(data, options = {}) {
+  const dark = typeof options.dark === 'boolean' ? options.dark : isDarkRgba(data);
+  const rawInk = inkGrayscale(data, dark);
+  const gray = stretchInk(rawInk, dark);
+  return { gray, dark };
+}
+
 function estimateSkew(gray, width, height) {
   if (width < 90 || height < 20) return 0;
   const points = [];
@@ -78,8 +129,11 @@ function decimalFromGray(gray, width, height, digits) {
     if (runs.length !== digits.length + 1) return -1;
     const cap = Math.min(...runs.map(run => run.top));
     const baseline = Math.max(...runs.map(run => run.bottom));
-    if (baseline - cap < 5) return -1;
-    const isDot = run => run.right - run.left <= 1 && run.bottom - run.top <= 2 && run.top >= baseline - 2;
+    const capHeight = baseline - cap;
+    if (capHeight < 5) return -1;
+    const maxDotW = Math.max(1, Math.round(capHeight * 0.25));
+    const maxDotH = Math.max(2, Math.round(capHeight * 0.30));
+    const isDot = run => run.right - run.left <= maxDotW && run.bottom - run.top <= maxDotH && run.top >= baseline - maxDotH;
     const index = runs.findIndex(isDot);
     return index >= 1 && index < digits.length && runs.filter(isDot).length === 1 ? index : -1;
   });
@@ -87,4 +141,4 @@ function decimalFromGray(gray, width, height, digits) {
   return dot === undefined || digits.length - dot > 2 ? null : Number(digits.slice(0, dot) + '.' + digits.slice(dot));
 }
 
-module.exports = { grayscale, estimateSkew, filterGray, decimalFromGray };
+module.exports = { grayscale, isDarkRgba, inkGrayscale, stretchInk, normalizeForOcr, estimateSkew, filterGray, decimalFromGray };

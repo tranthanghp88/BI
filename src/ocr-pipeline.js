@@ -59,7 +59,8 @@ function audit(result, lines, width, height, thresholds) {
       const cell = { path: [...path, key], key, type, label: fields[key] || key,
         row:label, group: row.employeeId ? `${row.employeeId}:${row.categoryId}` : row.id || null,
         value, valid, raw: evidence?.raw ?? source?.text ?? null,
-        confidence: evidence?.confidence ?? source?.confidence ?? null, initialConfidence: source?.confidence ?? null,
+        confidence: evidence?.confidence ?? source?.confidence ?? null,
+        initialConfidence: evidence?.confidence ?? source?.confidence ?? null,
         box: evidence?.box || box, error: errors.get(key) || rowIssue || '', conflict: false };
       cell.status = classify(cell, thresholds);
       cells.push(cell);
@@ -139,11 +140,15 @@ async function rereadCell(ocr, input, cell, variant = 'adaptive') {
   if (!box) throw new Error('Chọn vùng của ô trong ảnh gốc trước.');
   const amount = type === 'number' || type === 'percent';
   const options = { tessedit_pageseg_mode: '7' };
-  if (amount) options.tessedit_char_whitelist = type === 'percent' ? '0123456789.,%+-' : '0123456789.,+-';
+  if (amount) {
+    if (cell.key === 'revenue' && /tr/i.test(cell.raw || '')) options.tessedit_char_whitelist = '0123456789.,+-trTR ';
+    else options.tessedit_char_whitelist = type === 'percent' ? '0123456789.,%+-' : '0123456789.,+-';
+  }
   if (type === 'id') options.tessedit_char_whitelist = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
   if (type === 'date') options.tessedit_char_whitelist = '0123456789/.-';
+  const engine = (amount || type === 'id' || type === 'date') ? (ocr.eng || ocr) : (ocr.vie || ocr);
   const image = input.preprocess ? await input.preprocess(box, variant) : await input.crop(box, 3);
-  const { data } = await ocr.recognize(image, options, { text: true, tsv: true });
+  const { data } = await engine.recognize(image, options, { text: true, tsv: true });
   const lines = linesFromTsv(data.tsv || '');
   const raw = data.text.trim();
   // Percent values on the image require the actual percent sign.
@@ -168,24 +173,27 @@ async function runOverviewPipeline(ocr, input, settings) {
     const value = await input.inspectDecimal(cell.box, reading.raw);
     return Number.isFinite(value) ? { ...reading, value, visualDecimal: true } : reading;
   };
-  for (const cell of candidates.slice(0, 14)) {
+  const categoriesById = new Map((result.detail?.categories || []).map(category => [category.id, category]));
+  for (const cell of candidates.slice(0, 60)) {
     const row = parentFor(cell);
+    const category = cell.path[1] === 'categories' ? row : categoriesById.get(row.categoryId);
+    const isQuantity = category?.unit === 'quantity';
     cell.retry = await rereadCell(ocr, input, cell, 'contrast').catch(() => null);
     cell.retry = await readVisualDecimal(cell, cell.retry);
     if (cell.retry?.value != null && cell.retry.value !== cell.value) {
       // A reread that only loses punctuation does not disprove an observed decimal.
       if (Number.isFinite(cell.value) && /[.,]\d/.test(cell.raw || '') &&
-        /^\d+%?$/.test(cell.retry.raw) && cell.retry.raw.replace(/\D/g, '') === cell.raw.replace(/\D/g, '')) continue;
+        /^\d+(?:%|\s*tr)?$/i.test(cell.retry.raw) && cell.retry.raw.replace(/\D/g, '') === cell.raw.replace(/\D/g, '')) continue;
       if (cell.key === 'completion' && row.target > 0 && Number.isFinite(row.actual) &&
         !validateRow(row).has('completion') && validateRow({ ...row, completion: cell.retry.value }).has('completion')) continue;
       if (exported) {
         for (const variant of ['gray', 'adaptive']) {
           const reread = await rereadCell(ocr, input, cell, variant).catch(() => null);
           const confirmation = await readVisualDecimal(cell, reread);
-          const decimalObserved = cell.type === 'percent' || cell.retry.visualDecimal ||
+          const decimalObserved = isQuantity || cell.type === 'percent' || cell.retry.visualDecimal ||
             /\.\d{2}$/.test(cell.retry.raw);
           if (!decimalObserved || confirmation?.value !== cell.retry.value) continue;
-          if (cell.type === 'number' && !confirmation.visualDecimal && !/\.\d{2}$/.test(confirmation.raw)) continue;
+          if (cell.type === 'number' && !isQuantity && !confirmation.visualDecimal && !/\.\d{2}$/.test(confirmation.raw)) continue;
           if (Math.max(cell.retry.confidence ?? 0, confirmation.confidence ?? 0) < thresholds.retry) continue;
           row[cell.key] = cell.retry.value;
           cell.value = cell.retry.value;
@@ -219,7 +227,7 @@ async function runOverviewPipeline(ocr, input, settings) {
   }
   const date = parseObserved(result.detail?.metadata?.capturedAt ||
     lines.find(line => /(?:ngày|chụp lúc|cập nhật)/i.test(line.text) && /\d{1,2}\/\d{1,2}\/\d{4}$/.test(line.text))?.text, 'date');
-  for (const rows of [result.rows, result.detail?.records, result.detail?.categories]) {
+  for (const rows of [result.rows, result.detail?.records, result.detail?.categories, result.detail?.employees]) {
     for (const row of rows || []) delete row.ocrEvidence;
   }
   if (result.values) delete result.values.ocrEvidence;

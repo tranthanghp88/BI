@@ -218,13 +218,15 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.00%'
             : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
           const projected = !header && numeric && ['% dự kiến','% HT target ngày','% HT ngày'].includes(label);
+          const ratioMatch = !header && label === 'Thi đua NH' && typeof value === 'string' ? value.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
+          const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;
           const primary = highlight && !header && (offset === 0 || offset === (revenueSummary === 'realtime' ? 2 : 4));
           styleCell(cell, {
             fill: highlight ? header ? '204B7B' : 'E8F1FC'
               : !showHeaders ? 'FFF2C6' : matrix && offset === 1 ? 'D4ECAA' : header ? personal ? 'FBEFC7' : 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
-            color: highlight && header ? 'FFFFFF' : projected ? value >= 1 ? '08783F' : 'BD2130' : '181818',
+            color: highlight && header ? 'FFFFFF' : projected ? (value >= 1 ? '08783F' : 'BD2130') : ratio !== null ? (ratio >= 0.5 ? '08783F' : 'BD2130') : '181818',
             size: primary ? 23 : highlight ? header ? 12 : 15 : 11,
-            bold: highlight || header || projected, align: numeric ? 'right' : 'left',
+            bold: highlight || header || projected || ratio !== null, align: numeric ? 'right' : 'left',
           });
           if (personal) personalBorders(cell, { left: offset === 0, right: offset === headers.length - 1, bottom: last && index === data.length - 1 });
           if (personal || matrix) {

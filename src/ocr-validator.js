@@ -25,7 +25,7 @@ function parseObserved(text, type) {
   }
   if (type === 'id') return /^[A-Z0-9][A-Z0-9_-]{2,19}$/i.test(source) ? source : null;
   if (type === 'text') return /\p{L}/u.test(source) && source.length <= 160 ? source : null;
-  const value = source.replace(/\s*(?:%|tr)\s*$/iu, '').trim();
+  const value = source.replace(/\s*(?:%|tr)\s*$/iu, '').replace(/^[−–—]/, '-').trim();
   if (!/^[+-]?\d[\d.,]*$/.test(value)) return null;
   if (/^[+-]?\d+(?:\.\d+)?$/.test(value)) return Number(value);
   if (/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(value)) return Number(value.replaceAll(',', ''));

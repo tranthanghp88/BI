@@ -10,7 +10,7 @@ const fields = {
   profit: ['left', /ht\s*lnq[dđ]/],
   loan: ['right', /dt quy doi.*vay/],
   forecastRate: ['right', /ht target dt/],
-  ssg: ['right', /\bssg(?=\b|\s*lu\s*y\s*ke|\s*hom\s*nay)/],
+  ssg: ['right', /\bssg(?=\b|\s*lu|\s*h[oa]m)/],
   installment: ['right', /ty trong tr/],
   ebill: ['right', /ty\s*le\s*e\s*bill/],
 };
@@ -60,7 +60,7 @@ function parseRealtimeCards(left, right, { preserveBlank = false } = {}) {
 
 function parseRealtimeCategories(tsv, width, includePosition = false) {
   const lines = linesFromTsv(tsv);
-  const header = lines.find(line => line.left < width * 0.35 && normalize(line.text) === 'chuong trinh');
+  const header = lines.find(line => line.left < width * 0.35 && /^ch[uog]{2,4}ng\s+tr[il]nh$/.test(normalize(line.text)));
   const target = lines.find(line => line.left >= width * 0.56 && line.left < width * 0.74 &&
     header && Math.abs(line.top - header.top) < width * 0.075 && /\bngay\b/.test(normalize(line.text)));
   const completion = lines.find(line => line.left >= width * 0.74 && line.left < width * 0.86 &&
@@ -107,13 +107,14 @@ function parseRealtimeCategories(tsv, width, includePosition = false) {
 
 async function readRealtimeCategories(ocr, tsv, width, height, crop, withDetail = false) {
   const rows = parseRealtimeCategories(tsv, width, true);
+  const numOcr = ocr.eng || ocr;
   for (const row of rows) {
     for (const [key, start, end] of [['actual', 0.39, 0.557], ['target', 0.56, 0.726]]) {
       if (row[key] !== null) continue;
       const left = Math.round(width * start);
       const top = Math.max(0, row.top - Math.round(width * 0.012));
       const box = { left, top, width: Math.round(width * end) - left, height: Math.min(height - top, Math.round(width * 0.05)) };
-      const result = await ocr.recognize(await crop(box), { tessedit_pageseg_mode: '7' });
+      const result = await numOcr.recognize(await crop(box), { tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789.,+-' });
       row[key] = parseNumber(result.data.text);
     }
   }

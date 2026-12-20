@@ -4,10 +4,18 @@ const { createWorkbook, createDashboardWorkbook } = require('./export');
 const { imageLayout } = require('./image-layout');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
 const { runOverviewPipeline, rereadCell } = require('./ocr-pipeline');
-const { grayscale, estimateSkew, filterGray, decimalFromGray } = require('./ocr-preprocessor');
+const { grayscale, estimateSkew, filterGray, decimalFromGray, normalizeForOcr } = require('./ocr-preprocessor');
 const { parseObserved, safeThresholds } = require('./ocr-validator');
 
+const workerOptions = {
+  workerPath: '/ocr/worker.min.js',
+  corePath: '/ocr',
+  langPath: '/ocr',
+  workerBlobURL: false,
+};
 let workerPromise;
+let vieWorkerPromise;
+let engWorkerPromise;
 let scanQueue = Promise.resolve();
 const imageCache = new Map();
 
@@ -17,14 +25,32 @@ function enqueueScan(task) {
   return job;
 }
 
-function nameCrop(bitmap, box, nativeSize) {
+function prepareCleanCanvas(bitmap) {
+  const { width, height } = bitmap;
+  const cleanCanvas = document.createElement('canvas');
+  cleanCanvas.width = width;
+  cleanCanvas.height = height;
+  const context = cleanCanvas.getContext('2d', { willReadFrequently: true });
+  context.drawImage(bitmap, 0, 0);
+  const pixels = context.getImageData(0, 0, width, height);
+  const { gray, dark } = normalizeForOcr(pixels.data);
+  for (let i = 0; i < gray.length; i++) {
+    pixels.data[i * 4] = pixels.data[i * 4 + 1] = pixels.data[i * 4 + 2] = gray[i];
+    pixels.data[i * 4 + 3] = 255;
+  }
+  context.putImageData(pixels, 0, 0);
+  const fullScale = width < 1400 && width * height * 4 <= 20_000_000 ? 2 : 1;
+  return { width, height, dark, cleanCanvas, bitmap, fullScale };
+}
+
+function nameCrop(source, box, nativeSize) {
   const canvas = document.createElement('canvas');
-  const scale = nativeSize === 'id' ? 5 : nativeSize ? 1 : 4;
+  const scale = nativeSize === 'id' ? 5 : nativeSize === true ? 2 : 4;
   canvas.width = box.width * scale;
   canvas.height = box.height * scale;
-  const context = canvas.getContext('2d');
+  const context = canvas.getContext('2d', { willReadFrequently: true });
   context.imageSmoothingQuality = 'high';
-  context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+  context.drawImage(source, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
   if (nativeSize === true) return canvas;
   const threshold = nativeSize === 'id' ? 205 : 175;
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height);
@@ -36,14 +62,15 @@ function nameCrop(bitmap, box, nativeSize) {
   return canvas;
 }
 
-function overviewInput(bitmap, file) {
-  function crop(box, scale) {
+function overviewInput(prepared, file) {
+  const { width, height, dark, cleanCanvas, bitmap, fullScale } = prepared;
+  function crop(box, scale, source = cleanCanvas) {
     const canvas = document.createElement('canvas');
     canvas.width = box.width * scale;
     canvas.height = box.height * scale;
-    const context = canvas.getContext('2d');
+    const context = canvas.getContext('2d', { willReadFrequently: true });
     context.imageSmoothingQuality = 'high';
-    context.drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
+    context.drawImage(source, box.left, box.top, box.width, box.height, 0, 0, canvas.width, canvas.height);
     return canvas;
   }
   function preprocess(box, variant) {
@@ -70,37 +97,97 @@ function overviewInput(bitmap, file) {
     context.putImageData(pixels, 0, 0);
     return canvas;
   }
-  return { image: file, width: bitmap.width, height: bitmap.height, crop, preprocess,
-    refineCrop: (box, native) => nameCrop(bitmap, box, native),
+  const fullImage = dark ? file : cleanCanvas;
+  return {
+    image: fullImage,
+    width,
+    height,
+    crop: (box, scale) => crop(box, scale, cleanCanvas),
+    rawCrop: (box, scale) => crop(box, scale, bitmap),
+    prepareFull() {
+      if (fullScale <= 1) return { image: fullImage, scale: 1 };
+      const canvas = document.createElement('canvas');
+      canvas.width = width * fullScale;
+      canvas.height = height * fullScale;
+      const context = canvas.getContext('2d');
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(dark ? bitmap : cleanCanvas, 0, 0, canvas.width, canvas.height);
+      return { image: canvas, scale: fullScale };
+    },
+    preprocess,
+    refineCrop: (box, native) => nameCrop(cleanCanvas, box, native),
     inspectDecimal(box, digits) {
-      const canvas = crop(box, 1);
+      const canvas = crop(box, 1, cleanCanvas);
       const pixels = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
       return decimalFromGray(grayscale(pixels.data), canvas.width, canvas.height, digits);
-    } };
+    },
+  };
+}
+
+function makeWorker(langs, psm) {
+  return createWorker(langs, 1, workerOptions).then(async instance => {
+    if (psm) await instance.setParameters({ tessedit_pageseg_mode: psm });
+    return instance;
+  });
 }
 
 function worker() {
-  workerPromise ||= createWorker(['vie', 'eng'], 1, {
-    workerPath: '/ocr/worker.min.js',
-    corePath: '/ocr',
-    langPath: '/ocr',
-    workerBlobURL: false,
-  }).catch(error => { workerPromise = undefined; throw error; });
+  workerPromise ||= makeWorker(['vie', 'eng'], PSM.SPARSE_TEXT)
+    .catch(error => { workerPromise = undefined; throw error; });
   return workerPromise;
+}
+
+function vieWorker() {
+  vieWorkerPromise ||= makeWorker('vie', PSM.SINGLE_LINE)
+    .catch(error => { vieWorkerPromise = undefined; throw error; });
+  return vieWorkerPromise;
+}
+
+function engWorker() {
+  engWorkerPromise ||= makeWorker('eng', PSM.SINGLE_LINE)
+    .catch(error => { engWorkerPromise = undefined; throw error; });
+  return engWorkerPromise;
+}
+
+async function getOcrEngines() {
+  const [main, vie, eng] = await Promise.all([worker(), vieWorker(), engWorker()]);
+  return {
+    recognize: (...args) => main.recognize(...args),
+    setParameters: (...args) => main.setParameters(...args),
+    reinitialize: (...args) => main.reinitialize(...args),
+    vie,
+    eng,
+  };
+}
+
+function downscaleTsv(tsv, scale) {
+  if (!scale || scale <= 1) return tsv;
+  return tsv.split(/\r?\n/).map(row => {
+    const cols = row.split('\t');
+    if (cols.length < 12) return row;
+    for (const idx of [6, 7, 8, 9]) {
+      const n = Number(cols[idx]);
+      if (Number.isFinite(n)) cols[idx] = String(Math.round(n / scale));
+    }
+    return cols.join('\t');
+  }).join('\n');
 }
 
 async function scan(files) {
   if (!files.length || files.length > 30) throw new Error('Hãy chọn từ 1 đến 30 ảnh.');
-  const ocr = await worker();
+  const ocr = await getOcrEngines();
   const scans = [];
   for (const file of files) {
     if (file.size > 12 * 1024 * 1024) throw new Error(`${file.name} vượt quá 12 MB.`);
     const bitmap = await createImageBitmap(file);
     try {
+      const prepared = prepareCleanCanvas(bitmap);
+      const input = overviewInput(prepared, file);
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-      const result = await ocr.recognize(file, {}, { tsv: true, text: true });
-      const data = parseScreenshot(result.data.tsv, bitmap.width);
-      await refineMobileNames(data, ocr, (box, nativeSize) => nameCrop(bitmap, box, nativeSize));
+      const { image: fullImage, scale } = input.prepareFull();
+      const result = await ocr.recognize(fullImage, {}, { tsv: true, text: true });
+      const data = parseScreenshot(downscaleTsv(result.data.tsv, scale), prepared.width);
+      await refineMobileNames(data, ocr, (box, nativeSize) => nameCrop(prepared.cleanCanvas, box, nativeSize));
       if (!data.categories.length) {
         const plain = result.data.text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
         if (/dt\s+quy\s+doi/.test(plain) && /dt\s+du\s+kien/.test(plain)) {
@@ -112,15 +199,14 @@ async function scan(files) {
         if (record.issues.includes('Kiểm tra số OCR')) {
           const corrected = { ...record };
           for (const [field, start] of [['actual', 0.335], ['target', 0.462]]) {
-            const left = Math.round(bitmap.width * start);
+            const left = Math.round(prepared.width * start);
             const top = Math.max(0, record.sourceTop - 21);
-            const width = Math.round(bitmap.width * 0.12);
-            const height = Math.min(72, bitmap.height - top);
-            const crop = document.createElement('canvas');
-            crop.width = width * 4;
-            crop.height = height * 4;
-            crop.getContext('2d').drawImage(bitmap, left, top, width, height, 0, 0, crop.width, crop.height);
-            const value = parseNumber((await ocr.recognize(crop, { tessedit_pageseg_mode: PSM.SINGLE_LINE })).data.text);
+            const width = Math.round(prepared.width * 0.12);
+            const height = Math.min(72, prepared.height - top);
+            const crop = input.crop({ left, top, width, height }, 4);
+            const value = parseNumber((await ocr.eng.recognize(crop, {
+              tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: '0123456789.,',
+            })).data.text);
             if (value !== null) corrected[field] = value;
           }
           const category = data.categories.find(item => item.id === record.categoryId);
@@ -141,20 +227,26 @@ async function scanRevenue(file, mode) {
   if (file.size > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
   const bitmap = await createImageBitmap(file);
   try {
-    const ocr = await worker();
+    const prepared = prepareCleanCanvas(bitmap);
+    const input = overviewInput(prepared, file);
+    const ocr = await getOcrEngines();
     await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
     if (mode === 'categories') {
-      const { data } = await ocr.recognize(file, {}, { tsv: true });
-      return await readRealtimeCategories(ocr, data.tsv, bitmap.width, bitmap.height,
-        box => nameCrop(bitmap, box, false));
+      const { image: fullImage, scale } = input.prepareFull();
+      const { data } = await ocr.recognize(fullImage, {}, { tsv: true });
+      return await readRealtimeCategories(ocr, downscaleTsv(data.tsv, scale), prepared.width, prepared.height,
+        box => input.crop(box, 3));
     }
-    const middle = Math.floor(bitmap.width / 2);
+    const middle = Math.floor(prepared.width / 2);
     const columns = [];
     const canvas = document.createElement('canvas');
-    canvas.height = bitmap.height;
-    for (const [left, width] of [[0, middle], [middle, bitmap.width - middle]]) {
-      canvas.width = width;
-      canvas.getContext('2d').drawImage(bitmap, left, 0, width, bitmap.height, 0, 0, width, bitmap.height);
+    const scale = prepared.fullScale;
+    canvas.height = prepared.height * scale;
+    const context = canvas.getContext('2d');
+    for (const [left, width] of [[0, middle], [middle, prepared.width - middle]]) {
+      canvas.width = width * scale;
+      context.imageSmoothingQuality = 'high';
+      context.drawImage(prepared.cleanCanvas, left, 0, width, prepared.height, 0, 0, canvas.width, canvas.height);
       columns.push((await ocr.recognize(canvas)).data.text);
     }
     const report = mode === 'realtime' ? parseRealtimeCards(...columns) : parseRevenueCards(...columns);
@@ -172,14 +264,15 @@ globalThis.BIWeb = {
   scanOverview(file, settings) { return enqueueScan(async () => {
     if (file.size > 12 * 1024 * 1024) throw new Error('Ảnh vượt quá 12 MB.');
     const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-    const key = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') + JSON.stringify(safeThresholds(settings));
+    const key = 'v2:' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') + JSON.stringify(safeThresholds(settings));
     const cached = imageCache.get(key);
     if (cached) return structuredClone(cached);
     const bitmap = await createImageBitmap(file);
     try {
-      const ocr = await worker();
+      const prepared = prepareCleanCanvas(bitmap);
+      const ocr = await getOcrEngines();
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-      const result = await runOverviewPipeline(ocr, overviewInput(bitmap, file), settings);
+      const result = await runOverviewPipeline(ocr, overviewInput(prepared, file), settings);
       if (imageCache.size >= 34) imageCache.delete(imageCache.keys().next().value);
       imageCache.set(key, result);
       return structuredClone(result);
@@ -187,13 +280,20 @@ globalThis.BIWeb = {
   }); },
   retryCell(file, cell, variant) { return enqueueScan(async () => {
     const bitmap = await createImageBitmap(file);
-    try { return await rereadCell(await worker(), overviewInput(bitmap, file), cell, variant); }
-    finally { bitmap.close(); }
+    try {
+      const prepared = prepareCleanCanvas(bitmap);
+      return await rereadCell(await getOcrEngines(), overviewInput(prepared, file), cell, variant);
+    } finally { bitmap.close(); }
   }); },
   async cellImage(file, box) {
     const bitmap = await createImageBitmap(file);
-    try { return overviewInput(bitmap, file).crop(box, 1).toDataURL('image/png'); }
-    finally { bitmap.close(); }
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = box.width;
+      canvas.height = box.height;
+      canvas.getContext('2d').drawImage(bitmap, box.left, box.top, box.width, box.height, 0, 0, box.width, box.height);
+      return canvas.toDataURL('image/png');
+    } finally { bitmap.close(); }
   },
   parseCell: parseObserved,
   scan(files) { return enqueueScan(() => scan(files)); },

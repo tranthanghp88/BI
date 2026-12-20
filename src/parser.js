@@ -42,24 +42,42 @@ function parsePercent(text) {
 const normalizedName = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 
 function cleanMobileHeading(text) {
-  const label = text.replace(/^[^\p{L}\p{N}]+|^(?:Wr|Ñ)\s+/gu, '')
-    .replace(/\s+\[?(?:DT|ĐT|SL|OT|pr|pt|bt|br|bor|or)\]?$/i, '')
+  const label = text.replace(/^[^\p{L}\p{N}]+|^(?:Wr|Ñ|[Y★☆*•●])\s+/gu, '')
+    .replace(/\s*[|[\](]?\s*(?:DT|ĐT|Dĩ|Di|pĩ|pi|Dpr|opt|SL|St|SI|5L|OT|oT|5T|pr|pt|bt|br|bor|or|b7|57|of)\s*[\])|]*$/i, '')
+    .replace(/\s+[|[\](]?\s*[DbBptos]\s*[\])|]*$/, '')
+    .replace(/[|.\u2026\]]+$/, '')
     .replace(/HC\)\s*&\s*Ví\s*trả\s*sau/i, 'HC) & Ví trả sau').trim();
   const key = normalizedName(label).replace(/[^a-z0-9]/g, '');
   const labels = {
     baohiemteng: 'Bảo hiểm tổng',
+    baohiemtong: 'Bảo hiểm tổng',
+    baohiemncc: 'Bảo hiểm NCC',
     tivitcl: 'Tivi TCL',
     maylanh: 'Máy Lạnh',
     maylocnuoc: 'Máy lọc nước',
     maylocnuec: 'Máy lọc nước',
+    mayloocnuoc: 'Máy lọc nước',
+    meylocnuec: 'Máy lọc nước',
+    simvas: 'SIM + VAS',
+    donghosmartwatch: 'Đồng hồ & Smartwatch',
+    donghdsmartwatch: 'Đồng hồ & Smartwatch',
+    trachamhomecredit: 'Trả chậm Home Credit',
     trachamkhongtinhhcvitrasau: 'Trả chậm (Không tính HC) & Ví trả sau',
+    tabletdienthoaiandroid: 'Tablet & Điện thoại Android',
     vaytienmatmmthe: 'Vay tiền mặt & Mở thẻ',
     vaytienmatmthe: 'Vay tiền mặt & Mở thẻ',
     vaytienmatmothe: 'Vay tiền mặt & Mở thẻ',
     hutbuimaylockkhutamtaoam: 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm',
     hutbuimaylockkhgtamtaoam: 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm',
   };
-  return labels[key] || label;
+  if (labels[key]) return labels[key];
+  if (key.startsWith('maygiatmaysay')) return 'Máy giặt, Máy sấy, Máy rửa chén';
+  if (key.startsWith('hutbui') && key.includes('kk')) return 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm';
+  if (key.startsWith('trachamkhongtinhhc')) return 'Trả chậm (Không tính HC) & Ví trả sau';
+  if (key.startsWith('tulanhtudong')) return 'Tủ lạnh, Tủ đông, Tủ mát';
+  if (/^vaytienm[a-z]{1,4}t.*th[e]?$/.test(key) || /^vaytien.*mothe$/.test(key)) return 'Vay tiền mặt & Mở thẻ';
+  if (key.endsWith('smartwatch') && key.length >= 14) return 'Đồng hồ & Smartwatch';
+  return label;
 }
 
 function nearLine(lines, anchor, minX, maxX) {
@@ -99,6 +117,63 @@ function recordIssues(record, category) {
   return issues;
 }
 
+const accentCount = value => (String(value || '').normalize('NFD').match(/\p{M}/gu) || []).length +
+  (String(value || '').match(/[đĐ]/g) || []).length;
+
+function chooseBestName(candidates) {
+  if (!candidates.length) return '';
+  if (candidates.length === 1) return candidates[0].text;
+  const byLen = new Map();
+  for (const item of candidates) {
+    const words = item.text.trim().split(/\s+/).filter(Boolean);
+    if (!words.length) continue;
+    if (!byLen.has(words.length)) byLen.set(words.length, []);
+    byLen.get(words.length).push({ ...item, words });
+  }
+  const bestGroup = [...byLen.values()].sort((a, b) => b.length - a.length)[0];
+  if (!bestGroup) return candidates[0].text;
+  const wordCount = bestGroup[0].words.length;
+  const chosen = [];
+  for (let i = 0; i < wordCount; i++) {
+    const tally = new Map();
+    for (const item of bestGroup) {
+      const word = item.words[i];
+      const entry = tally.get(word) || { word, count: 0, confSum: 0, maxConf: 0 };
+      entry.count++;
+      const conf = Number.isFinite(item.confidence) ? item.confidence : 80;
+      entry.confSum += conf;
+      entry.maxConf = Math.max(entry.maxConf, conf);
+      tally.set(word, entry);
+    }
+    const ranked = [...tally.values()].sort((a, b) => {
+      const scoreA = a.count * 120 + (a.confSum / a.count) + accentCount(a.word) * 14;
+      const scoreB = b.count * 120 + (b.confSum / b.count) + accentCount(b.word) * 14;
+      return scoreB - scoreA || b.maxConf - a.maxConf;
+    });
+    chosen.push(ranked[0].word);
+  }
+  return chosen.join(' ');
+}
+
+function lineBox(line, pad = 3) {
+  if (!line || !Number.isFinite(line.left) || !Number.isFinite(line.top)) return undefined;
+  const left = Math.max(0, Math.round(line.left - pad));
+  const top = Math.max(0, Math.round(line.top - pad));
+  const right = Math.round((line.right ?? line.left + 20) + pad);
+  const bottom = Math.round((line.bottom ?? line.top + 16) + pad);
+  return right > left && bottom > top ? { left, top, width: right - left, height: bottom - top } : undefined;
+}
+
+function attachEvidence(target, field, line) {
+  if (!line) return;
+  target.ocrEvidence ||= {};
+  target.ocrEvidence[field] = {
+    raw: line.text,
+    confidence: Number.isFinite(line.confidence) ? line.confidence : null,
+    box: lineBox(line),
+  };
+}
+
 function parseExportedCompetition(lines, width) {
   const title = lines.find(line => line.top < width * 0.065 &&
     /^bc thi dua\b/.test(normalizedName(line.text)));
@@ -109,16 +184,16 @@ function parseExportedCompetition(lines, width) {
     /^target$/i.test(line.text));
   const forecastHeader = header.find(line => line.left > width * 0.59 && /\bdu kien\b/.test(normalizedName(line.text)));
   const headings = [actualHeader, targetHeader, forecastHeader].filter(Boolean);
-  const periodRow = /^T[\dIl]{1,2}\s*[-–]/i;
+  const periodRow = /^[^\d]{0,6}?T[\dIl]{1,2}\s*[-–—−]/i;
   const rowLabel = text => text.replace(/^[^\p{L}\p{N}]+/u, '');
-  const hasPeriodRows = lines.some(line => line.left < width * 0.075 && periodRow.test(rowLabel(line.text)));
+  const hasPeriodRows = lines.some(line => line.left < width * 0.085 && periodRow.test(rowLabel(line.text)));
   if (headings.length < 2 || (!title && (headings.length !== 3 || !hasPeriodRows))) return null;
   const headerTop = Math.max(...headings.map(line => line.top));
   if (headerTop - Math.min(...headings.map(line => line.top)) > width * 0.025) return null;
   const date = lines.find(line => line.top < headerTop && /\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/.test(line.text));
   const metadata = { period: title?.text.match(/Tháng\s+\d{1,2}\/\d{4}/i)?.[0] || '',
     capturedAt: date?.text.match(/\d{1,2}:\d{2}\s+\d{1,2}\/\d{1,2}\/\d{4}/)?.[0] || '', shop: '' };
-  const categories = [], employees = new Map(), records = [], repairs = [];
+  const categories = [], employees = new Map(), employeeVotes = new Map(), records = [], repairs = [];
   let current;
   function metrics(anchor, destination, shop = false) {
     for (const [key, from, to, parse] of [
@@ -129,12 +204,16 @@ function parseExportedCompetition(lines, width) {
         Math.abs(line.top - anchor.top) <= width * 0.010 && parse(line.text) !== null);
       const field = shop ? 'shop' + key[0].toUpperCase() + key.slice(1) : key;
       destination[field] = line ? parse(line.text) : null;
+      if (line) attachEvidence(destination, field, line);
+      if (key !== 'projected' && !current.unit && line && /^\d{1,2}$/.test(line.text.trim())) {
+        current.unit = 'quantity';
+      }
       if (key !== 'projected' && (!line || /^\d{3,}$/.test(line.text))) {
-        repairs.push({ destination, field, raw: line?.text, left: Math.round(width * from),
+        repairs.push({ destination, category: current, field, raw: line?.text, left: Math.round(width * from),
           right: Math.round(width * to), top: line?.top ?? anchor.top, quantity: current.unit === 'quantity' });
       }
       if (key === 'projected' && !destination.employeeId && (line || shop && destination.shopTarget > 0)) {
-        repairs.push({ destination, field, raw: line?.text, left: Math.round(width * 0.80),
+        repairs.push({ destination, category: current, field, raw: line?.text, left: Math.round(width * 0.80),
           right: Math.round(width * 0.88), top: line?.top ?? anchor.top, percent: true });
       }
     }
@@ -150,20 +229,28 @@ function parseExportedCompetition(lines, width) {
         if (continuation) rawName += ' ' + continuation.text;
       }
       let name = cleanMobileHeading(rawName
-        .replace(/[.\s]+(?:57|5t|st|ot|or|of|b7)$/i, '').replace(/[.\]]+$/, '').trim());
+        .replace(/[|[\](.\s]+(?:57|5t|st|ot|or|of|b7|sl|dt|si|5l|di|dĩ|pi|pĩ)\s*[\])|]*$/i, '')
+        .replace(/\s+[|[\](]?\s*[DbBptos]\s*[\])|]*$/, '')
+        .replace(/[|.\u2026\]]+$/, '').trim());
       const key = normalizedName(name).replace(/[^a-z0-9]/g, '');
       const canonical = { vaytienmatmathe: 'Vay tiền mặt & Mở thẻ', vaytienmatmath: 'Vay tiền mặt & Mở thẻ', trachamhomecredit: 'Trả chậm Home Credit',
         simvas: 'SIM + VAS', baohiemtong: 'Bảo hiểm tổng', baohiemncc: 'Bảo hiểm NCC',
         cesamsung: 'CE Samsung', tivitcl: 'Tivi TCL', maylocnuoc: 'Máy lọc nước',
-        meylocnuec: 'Máy lọc nước', dientu: 'Điện tử', dithoaivivorealme: 'Điện thoại Vivo & Realme',
-        donghdsmartwatch: 'Đồng hồ & Smartwatch',
+        mayloocnuoc: 'Máy lọc nước', meylocnuec: 'Máy lọc nước', dientu: 'Điện tử',
+        dithoaivivorealme: 'Điện thoại Vivo & Realme',
+        donghosmartwatch: 'Đồng hồ & Smartwatch', donghdsmartwatch: 'Đồng hồ & Smartwatch',
+        tulanhtudongtumat: 'Tủ lạnh, Tủ đông, Tủ mát',
         maygiatmaysaymayruachen: 'Máy giặt, Máy sấy, Máy rửa chén' };
       if (key.startsWith('trachamkhongtinhhc')) name = 'Trả chậm (Không tính HC) & Ví trả sau';
-      else if (key.startsWith('hutbuimaylockk')) name = 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm';
+      else if (key.startsWith('hutbui') && key.includes('kk')) name = 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm';
+      else if (key.startsWith('maygiatmaysay')) name = 'Máy giặt, Máy sấy, Máy rửa chén';
+      else if (key.startsWith('tulanhtudong')) name = 'Tủ lạnh, Tủ đông, Tủ mát';
+      else if (key.endsWith('smartwatch') && key.length >= 14) name = 'Đồng hồ & Smartwatch';
       else name = canonical[key] || name;
       if (!name) continue;
       current = { id: name.toLocaleLowerCase('vi'), label: name, hasDetails: false, sourceTop: line.top };
-      if (/\bSL\b/i.test(label)) current.unit = 'quantity';
+      attachEvidence(current, 'label', line);
+      if (/\bSL\b|\[(?:SL|St|5L|SI)\b/i.test(label)) current.unit = 'quantity';
       categories.push(current);
       metrics(line, current);
       continue;
@@ -175,22 +262,51 @@ function parseExportedCompetition(lines, width) {
       metrics(line, current, true);
       continue;
     }
-    const employee = label.match(/^([A-Za-z0-9][A-Za-z0-9_]{2,19})\s*[-–]\s*(\p{L}.{2,})$/u);
+    const employee = label.match(/^([A-Za-z0-9][A-Za-z0-9_]{2,19})\s*[-–—−]\s*(\p{L}.{2,})$/u);
     if (!employee) continue;
     const [, id, rawName] = employee;
     if (/^online$/i.test(id)) continue;
     const name = rawName.replace(/[.,;]+$/, '').trim();
-    if (!employees.has(id)) employees.set(id, { id, name });
+    const voteList = employeeVotes.get(id) || [];
+    voteList.push({ text: name, confidence: line.confidence, line });
+    employeeVotes.set(id, voteList);
+    if (!employees.has(id)) {
+      const person = { id, name };
+      attachEvidence(person, 'id', line);
+      attachEvidence(person, 'name', line);
+      employees.set(id, person);
+    }
     const record = { categoryId: current.id, employeeId: id, sourceTop: line.top, idLeft: line.left, issues: [] };
     metrics(line, record);
     const marker = lines.find(other => other.left >= width * .575 && other.right <= width * .805 &&
-      other.top >= line.top - width * .019 && other.top <= line.top &&
+      other.top >= line.top - width * .022 && other.top <= line.top + width * .003 &&
       parsePercent(other.text) !== null);
     const completion = marker ? parsePercent(marker.text) : null;
-    if (completion !== null && (!Number.isFinite(record.actual) || !record.target ||
-      Math.abs(completion - record.actual / record.target * 100) <= .6)) record.completion = completion;
+    const expected = Number.isFinite(record.actual) && record.target > 0 ? record.actual / record.target * 100 : null;
+    const tol = expected !== null ? Math.max(.6, .51 + .005 / record.target * (100 + Math.abs(expected))) : .6;
+    if (completion !== null && (expected === null || Math.abs(completion - expected) <= tol)) {
+      record.completion = completion;
+      attachEvidence(record, 'completion', marker);
+    }
     current.hasDetails = true;
     records.push(record);
+  }
+  for (const [id, votes] of employeeVotes) {
+    const person = employees.get(id);
+    if (!person) continue;
+    person.name = chooseBestName(votes);
+    const bestLine = [...votes].sort((a, b) => (b.confidence ?? 0) - (a.confidence ?? 0))[0]?.line;
+    if (bestLine) {
+      attachEvidence(person, 'id', bestLine);
+      attachEvidence(person, 'name', bestLine);
+      const box = lineBox(bestLine, 4);
+      if (box) person.nameLineBox = box;
+    }
+    person.voteCount = votes.length;
+  }
+  for (const repair of repairs) {
+    if (repair.category?.unit === 'quantity') repair.quantity = true;
+    delete repair.category;
   }
   return categories.length ? { metadata, categories, employees: [...employees.values()], records, repairs } : null;
 }
@@ -289,20 +405,25 @@ function parseMobileTable(lines, width) {
 }
 
 async function refineMobileNames(scan, ocr, crop) {
+  const numericOcr = ocr.eng || ocr;
   for (const category of scan.categories) {
     if (!category.actualBox) continue;
-    const result = await ocr.recognize(await crop(category.actualBox, false), { tessedit_pageseg_mode: '7' });
+    const result = await numericOcr.recognize(await crop(category.actualBox, false), { tessedit_pageseg_mode: '7' });
     const value = parseNumber(result.data.text);
     if (value !== null) category.actual = value;
     delete category.actualBox;
   }
   const employees = scan.employees.filter(employee => employee.nameBox);
   if (!employees.length) return;
-  await ocr.reinitialize('vie');
+  const dedicatedVie = Boolean(ocr.vie);
+  const textOcr = ocr.vie || ocr;
+  if (!dedicatedVie) await ocr.reinitialize('vie');
   try {
     for (const employee of employees) {
       if (employee.idBox) {
-        const result = await ocr.recognize(await crop(employee.idBox, 'id'), { tessedit_pageseg_mode: '7' });
+        const result = await numericOcr.recognize(await crop(employee.idBox, 'id'), {
+          tessedit_pageseg_mode: '7', tessedit_char_whitelist: '0123456789',
+        });
         const id = result.data.text.trim().match(/^\d{4,7}$/)?.[0];
         if (id) {
           for (const record of scan.records) if (record.employeeId === employee.id) record.employeeId = id;
@@ -311,20 +432,19 @@ async function refineMobileNames(scan, ocr, crop) {
         delete employee.idBox;
       }
       const image = await crop(employee.nameBox, false);
-      const result = await ocr.recognize(image, { tessedit_pageseg_mode: '6' });
+      const result = await textOcr.recognize(image, { tessedit_pageseg_mode: '6' });
       const name = result.data.text.trim().replace(/\s+/g, ' ');
       const normalize = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase();
-      const accents = value => value.normalize('NFD').match(/\p{M}/gu)?.length || 0;
-      if (normalize(name) === normalize(employee.name) && accents(name) >= accents(employee.name)) employee.name = name;
+      if (normalize(name) === normalize(employee.name) && accentCount(name) >= accentCount(employee.name)) employee.name = name;
       if (employee.nameRows?.length > 1) {
         const pieces = [];
         for (const row of employee.nameRows) {
-          const line = await ocr.recognize(await crop(row.box, true), { tessedit_pageseg_mode: '7' });
+          const line = await textOcr.recognize(await crop(row.box, true), { tessedit_pageseg_mode: '7' });
           const text = line.data.text.trim().replace(/\s+/g, ' ');
           pieces.push(line.data.confidence >= 80 && normalize(text) === normalize(row.text) ? text : row.text);
         }
         const alternative = pieces.join(' ');
-        if (alternative !== employee.name && normalize(alternative) === normalize(employee.name) && accents(alternative) >= accents(employee.name)) {
+        if (alternative !== employee.name && normalize(alternative) === normalize(employee.name) && accentCount(alternative) >= accentCount(employee.name)) {
           employee.name = alternative;
           employee.reviewName = true;
         }
@@ -333,7 +453,10 @@ async function refineMobileNames(scan, ocr, crop) {
       delete employee.nameRows;
     }
   } finally {
-    await ocr.reinitialize(['vie', 'eng']);
+    if (!dedicatedVie) {
+      await ocr.reinitialize(['vie', 'eng']);
+      await ocr.setParameters?.({ tessedit_pageseg_mode: '11' });
+    }
   }
 }
 
@@ -370,9 +493,10 @@ function parseScreenshot(tsv, width, { allowInferred = true } = {}) {
       continue;
     }
     if (!category) continue;
-    if (/TGD_|Lach Tray|Lạch Tray|Lach Tr/i.test(line.text)) {
-      const shopName = line.text.match(/\d+\s+(?:Lach|Lạch)\s+Tr\S*/i)?.[0];
-      if (shopName && !metadata.shop.includes('-')) metadata.shop += ` - ${shopName}`;
+    if (/^[\p{L}\d.]+_[\p{L}\d.]+_|TGD_|Lach Tray|Lạch Tray|Lach Tr/i.test(line.text)) {
+      const shopName = line.text.match(/\d+\s+(?:Lach|Lạch)\s+Tr\S*/i)?.[0] ||
+        (/^[\p{L}\d.]+_[\p{L}\d.]+_/u.test(line.text) ? line.text.trim() : '');
+      if (shopName && !metadata.shop.includes('-')) metadata.shop = metadata.shop ? `${metadata.shop} - ${shopName}` : shopName;
       continue;
     }
     const match = line.text.match(/^(\d{4,7})\s*[-–]\s*(.{3,})$/);
@@ -450,4 +574,60 @@ function mergeScans(scans) {
   return result;
 }
 
-module.exports = { linesFromTsv, parseScreenshot, parseExportedCompetition, mergeScans, cleanCategory, cleanMobileHeading, parseNumber, parsePercent, recordIssues, refineMobileNames };
+function editDistance(a, b) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 0; i < a.length; i++) {
+    const next = [i + 1];
+    for (let j = 0; j < b.length; j++) {
+      next.push(Math.min(next[j] + 1, row[j + 1] + 1, row[j] + Number(a[i] !== b[j])));
+    }
+    row = next;
+  }
+  return row[b.length];
+}
+
+function matchCategoryName(rawLabel, candidates = []) {
+  const raw = String(rawLabel || '').trim();
+  if (!raw || !candidates.length) return raw;
+  const compact = value => normalizedName(value).replace(/[^a-z0-9]/g, '');
+  const clean = value => normalizedName(value).replace(/[.\u2026]+$/, '').trim();
+  const sClean = clean(raw);
+  const sComp = compact(sClean);
+  if (!sComp) return raw;
+  const unique = [];
+  const seen = new Set();
+  for (const item of candidates) {
+    const name = String(item || '').trim();
+    const key = clean(name);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push({ name, clean: key, comp: compact(key) });
+  }
+  const exact = unique.find(c => c.clean === sClean || c.comp === sComp);
+  if (exact) return exact.name;
+  // Prefix match (~15 raw chars or >=11 compact alphanumeric chars) for truncated long categories.
+  const prefixMatches = unique.filter(c => {
+    if (sClean.length >= 12 && c.clean.startsWith(sClean)) return true;
+    if (sComp.length >= 10 && c.comp.startsWith(sComp)) return true;
+    if (sClean.length >= 15 && c.clean.length >= 15 && c.clean.slice(0, 15) === sClean.slice(0, 15)) return true;
+    if (sComp.length >= 12 && c.comp.length >= 12 && c.comp.slice(0, 12) === sComp.slice(0, 12)) return true;
+    if (c.comp.length >= 10 && sComp.startsWith(c.comp) && sComp.length - c.comp.length <= 2) return true;
+    return false;
+  });
+  if (prefixMatches.length === 1) return prefixMatches[0].name;
+  if (sComp.length >= 10) {
+    const len = Math.min(15, sComp.length);
+    const maxDist = len >= 12 ? 2 : 1;
+    const scored = unique
+      .filter(c => c.comp.length >= len)
+      .map(c => ({ name: c.name, dist: editDistance(sComp.slice(0, len), c.comp.slice(0, len)) }))
+      .filter(item => item.dist <= maxDist)
+      .sort((a, b) => a.dist - b.dist);
+    if (scored.length === 1 || (scored.length > 1 && scored[0].dist < scored[1].dist)) {
+      return scored[0].name;
+    }
+  }
+  return raw;
+}
+
+module.exports = { linesFromTsv, parseScreenshot, parseExportedCompetition, mergeScans, cleanCategory, cleanMobileHeading, matchCategoryName, parseNumber, parsePercent, recordIssues, refineMobileNames, chooseBestName, accentCount, lineBox, attachEvidence };

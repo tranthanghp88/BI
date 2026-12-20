@@ -6,7 +6,7 @@ const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileName
 const { cloudConfig } = require('./src/cloud-config');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./src/revenue-ocr');
 const { runOverviewPipeline, rereadCell } = require('./src/ocr-pipeline');
-const { estimateSkew, filterGray, decimalFromGray } = require('./src/ocr-preprocessor');
+const { estimateSkew, filterGray, decimalFromGray, normalizeForOcr } = require('./src/ocr-preprocessor');
 const { safeThresholds } = require('./src/ocr-validator');
 
 const ROOT = __dirname;
@@ -14,6 +14,8 @@ const PORT = Number(process.env.PORT) || (process.env.BI_PORTABLE === '1' ? 3218
 const desktopReport = process.env.BI_PORTABLE === '1' || process.env.BI_DESKTOP_REPORT === '1';
 const dependencies = process.env.BI_PORTABLE === '1' ? process.env.BI_DEPS_DIR : undefined;
 let workerPromise;
+let vieWorkerPromise;
+let engWorkerPromise;
 let scanQueue = Promise.resolve();
 const overviewCache = new Map();
 let dependenciesReady = !dependencies;
@@ -32,19 +34,68 @@ async function waitForDependencies() {
   throw new Error('Chưa chuẩn bị được bộ quét và xuất báo cáo. Hãy đóng app rồi mở lại.');
 }
 
+function makeWorker(langs, psm) {
+  const { createWorker } = require('tesseract.js');
+  const ocrPath = path.join(dependencies || ROOT, 'ocr-data');
+  return createWorker(langs, 1, {
+    langPath: ocrPath,
+    cachePath: ocrPath,
+  }).then(async worker => {
+    if (psm) await worker.setParameters({ tessedit_pageseg_mode: psm });
+    return worker;
+  });
+}
+
 function getWorker() {
   if (!workerPromise) {
-    const { createWorker, PSM } = require('tesseract.js');
-    const ocrPath = path.join(dependencies || ROOT, 'ocr-data');
-    workerPromise = createWorker(['vie', 'eng'], 1, {
-      langPath: ocrPath,
-      cachePath: ocrPath,
-    }).then(async worker => {
-      await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-      return worker;
-    }).catch(error => { workerPromise = undefined; throw error; });
+    const { PSM } = require('tesseract.js');
+    workerPromise = makeWorker(['vie', 'eng'], PSM.SPARSE_TEXT)
+      .catch(error => { workerPromise = undefined; throw error; });
   }
   return workerPromise;
+}
+
+function getVieWorker() {
+  if (!vieWorkerPromise) {
+    const { PSM } = require('tesseract.js');
+    vieWorkerPromise = makeWorker('vie', PSM.SINGLE_LINE)
+      .catch(error => { vieWorkerPromise = undefined; throw error; });
+  }
+  return vieWorkerPromise;
+}
+
+function getEngWorker() {
+  if (!engWorkerPromise) {
+    const { PSM } = require('tesseract.js');
+    engWorkerPromise = makeWorker('eng', PSM.SINGLE_LINE)
+      .catch(error => { engWorkerPromise = undefined; throw error; });
+  }
+  return engWorkerPromise;
+}
+
+async function getOcrEngines() {
+  const [main, vie, eng] = await Promise.all([getWorker(), getVieWorker(), getEngWorker()]);
+  return {
+    recognize: (...args) => main.recognize(...args),
+    setParameters: (...args) => main.setParameters(...args),
+    reinitialize: (...args) => main.reinitialize(...args),
+    vie,
+    eng,
+  };
+}
+
+async function prepareCleanImage(sharp, bytes) {
+  const uprightPng = await sharp(bytes).autoOrient().png().toBuffer();
+  const upright = await sharp(uprightPng).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+  const { width, height } = upright.info;
+  if (!width || !height) throw new Error('Ảnh không đọc được.');
+  const { gray, dark } = normalizeForOcr(upright.data);
+  const cleanPng = await sharp(Buffer.from(gray), { raw: { width, height, channels: 1 } }).png().toBuffer();
+  // On dark-mode high-res screenshots, Tesseract LSTM handles native light-on-dark cleaner for the full pass,
+  // while cleanPng (inverted) is used for cell crops, adaptive/contrast retries, and decimal inspection.
+  const fullSource = dark ? uprightPng : cleanPng;
+  const fullScale = width < 1400 ? 2 : 1;
+  return { width, height, dark, gray, cleanPng, uprightPng, fullSource, fullScale };
 }
 
 function json(res, status, value) {
@@ -76,23 +127,38 @@ async function recognizeImages(images) {
   await waitForDependencies();
   const sharp = require('sharp');
   const { PSM } = require('tesseract.js');
-  const worker = await getWorker();
-  await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+  const ocr = await getOcrEngines();
+  await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
   const scans = [];
   for (const image of images) {
     if (typeof image?.data !== 'string' || !image.data) throw new Error('Thiếu dữ liệu ảnh.');
     const bytes = Buffer.from(image.data.split(',').pop(), 'base64');
     if (bytes.length > 12 * 1024 * 1024) throw new Error(`${image.name || 'Ảnh'} vượt quá 12 MB.`);
-    const metadata = await sharp(bytes).metadata();
-    if (!metadata.width || !metadata.height) throw new Error(`${image.name || 'Ảnh'} không đọc được.`);
-    const result = await worker.recognize(await sharp(bytes).png().toBuffer(), {}, { tsv: true, text: true });
-    const scan = parseScreenshot(result.data.tsv, metadata.width);
-    await refineMobileNames(scan, worker, (box, nativeSize) => {
-      const crop = sharp(bytes).extract(box);
-      if (nativeSize === 'id') return crop.resize({ width: box.width * 5 }).grayscale().threshold(205).png().toBuffer();
-      return (nativeSize ? crop : crop.resize({ width: box.width * 4 }).grayscale().threshold(175)).png().toBuffer();
+    const prepared = await prepareCleanImage(sharp, bytes).catch(() => null);
+    if (!prepared) throw new Error(`${image.name || 'Ảnh'} không đọc được.`);
+    const { width, height, cleanPng, fullSource, fullScale } = prepared;
+    const fullImage = fullScale > 1
+      ? await sharp(fullSource).resize({ width: width * fullScale }).png().toBuffer()
+      : fullSource;
+    const result = await ocr.recognize(fullImage, {}, { tsv: true, text: true });
+    const tsv = fullScale > 1
+      ? result.data.tsv.split(/\r?\n/).map(row => {
+          const cols = row.split('\t');
+          if (cols.length < 12) return row;
+          for (const idx of [6, 7, 8, 9]) {
+            const n = Number(cols[idx]);
+            if (Number.isFinite(n)) cols[idx] = String(Math.round(n / fullScale));
+          }
+          return cols.join('\t');
+        }).join('\n')
+      : result.data.tsv;
+    const scan = parseScreenshot(tsv, width);
+    await refineMobileNames(scan, ocr, (box, nativeSize) => {
+      const crop = sharp(cleanPng).extract(box);
+      if (nativeSize === 'id') return crop.resize({ width: box.width * 5 }).threshold(205).png().toBuffer();
+      return (nativeSize ? crop.resize({ width: box.width * 2 }) : crop.resize({ width: box.width * 4 })).png().toBuffer();
     });
-    await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+    await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
     if (!scan.categories.length) {
       const plain = result.data.text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replaceAll('đ', 'd');
       if (desktopReport && /dt\s+quy\s+doi/.test(plain) && /dt\s+du\s+kien/.test(plain)) {
@@ -103,26 +169,21 @@ async function recognizeImages(images) {
     const categoryById = new Map(scan.categories.map(category => [category.id, category]));
     const suspicious = scan.records.filter(record => record.issues.includes('Kiểm tra số OCR'));
     if (suspicious.length) {
-      await worker.setParameters({ tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: '0123456789.,' });
-      try {
-        for (const record of suspicious) {
-          const values = {};
-          for (const [field, start] of [['actual', 0.335], ['target', 0.462]]) {
-            const left = Math.round(metadata.width * start);
-            const top = Math.max(0, record.sourceTop - 21);
-            const crop = await sharp(bytes).extract({ left, top, width: Math.round(metadata.width * 0.12), height: Math.min(72, metadata.height - top) }).resize({ width: Math.round(metadata.width * 0.48) }).normalize().png().toBuffer();
-            values[field] = parseNumber((await worker.recognize(crop)).data.text);
-          }
-          const candidate = { ...record, ...Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null)) };
-          const category = categoryById.get(record.categoryId);
-          if (recordIssues(candidate, category).length < record.issues.length) {
-            record.actual = candidate.actual;
-            record.target = candidate.target;
-            record.issues = recordIssues(record, category);
-          }
+      for (const record of suspicious) {
+        const values = {};
+        for (const [field, start] of [['actual', 0.335], ['target', 0.462]]) {
+          const left = Math.round(width * start);
+          const top = Math.max(0, record.sourceTop - 21);
+          const crop = await sharp(cleanPng).extract({ left, top, width: Math.round(width * 0.12), height: Math.min(72, height - top) }).resize({ width: Math.round(width * 0.48) }).png().toBuffer();
+          values[field] = parseNumber((await ocr.eng.recognize(crop, { tessedit_pageseg_mode: PSM.SINGLE_LINE, tessedit_char_whitelist: '0123456789.,' })).data.text);
         }
-      } finally {
-        await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT, tessedit_char_whitelist: '' });
+        const candidate = { ...record, ...Object.fromEntries(Object.entries(values).filter(([, value]) => value !== null)) };
+        const category = categoryById.get(record.categoryId);
+        if (recordIssues(candidate, category).length < record.issues.length) {
+          record.actual = candidate.actual;
+          record.target = candidate.target;
+          record.issues = recordIssues(record, category);
+        }
       }
     }
     scan.records.forEach(record => delete record.sourceTop);
@@ -136,26 +197,30 @@ async function recognizeRevenue(image, mode, options) {
   const bytes = Buffer.from(image.split(',').pop(), 'base64');
   if (bytes.length > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
   const thresholds = safeThresholds(options?.settings);
-  const cacheKey = mode === 'overview' ? createHash('sha256').update(bytes).update(JSON.stringify(thresholds)).digest('hex') : null;
+  const cacheKey = mode === 'overview' ? createHash('sha256').update('v2').update(bytes).update(JSON.stringify(thresholds)).digest('hex') : null;
   if (cacheKey && overviewCache.has(cacheKey)) return overviewCache.get(cacheKey);
   await waitForDependencies();
   const sharp = require('sharp');
-  const upright = await sharp(bytes).autoOrient().png().toBuffer();
-  const { width, height } = await sharp(upright).metadata();
-  const worker = await getWorker();
+  const { width, height, cleanPng, fullSource, fullScale } = await prepareCleanImage(sharp, bytes);
+  const ocr = await getOcrEngines();
   const { PSM } = require('tesseract.js');
-  await worker.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
+  await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
   if (mode === 'overview' || mode === 'cell') {
-    const crop = (box, scale) => sharp(upright).extract(box).resize({ width: box.width * scale }).png().toBuffer();
-    const input = { image: upright, width, height, crop,
+    const crop = (box, scale) => sharp(cleanPng).extract(box).resize({ width: box.width * scale }).png().toBuffer();
+    const input = { image: fullSource, width, height, crop,
+      async prepareFull() {
+        if (fullScale <= 1) return { image: fullSource, scale: 1 };
+        const upscaled = await sharp(fullSource).resize({ width: width * fullScale }).png().toBuffer();
+        return { image: upscaled, scale: fullScale };
+      },
       async inspectDecimal(box, digits) {
-        const gray = await sharp(upright).extract(box).greyscale().raw().toBuffer();
+        const gray = await sharp(cleanPng).extract(box).greyscale().raw().toBuffer();
         return decimalFromGray(gray, box.width, box.height, digits);
       },
       refineCrop: (box, native) => {
-        const part = sharp(upright).extract(box);
-        return (native === true ? part : part.resize({ width: box.width * (native === 'id' ? 5 : 4) })
-          .grayscale().threshold(native === 'id' ? 205 : 175)).png().toBuffer();
+        const part = sharp(cleanPng).extract(box);
+        return (native === true ? part.resize({ width: box.width * 2 }) : part.resize({ width: box.width * (native === 'id' ? 5 : 4) })
+          .threshold(native === 'id' ? 205 : 175)).png().toBuffer();
       },
       async preprocess(box, variant) {
         const scale = box.height < 54 ? 3 : 2;
@@ -173,7 +238,7 @@ async function recognizeRevenue(image, mode, options) {
       },
     };
     if (mode === 'overview') {
-      const result = await runOverviewPipeline(worker, input, thresholds);
+      const result = await runOverviewPipeline(ocr, input, thresholds);
       if (overviewCache.size >= 34) overviewCache.delete(overviewCache.keys().next().value);
       overviewCache.set(cacheKey, result);
       return result;
@@ -184,18 +249,31 @@ async function recognizeRevenue(image, mode, options) {
       ![box.left, box.top, box.width, box.height].every(Number.isInteger) ||
       box.left < 0 || box.top < 0 || box.width < 1 || box.height < 1 ||
       box.left + box.width > width || box.top + box.height > height) throw new Error('Vùng quét không hợp lệ.');
-    return rereadCell(worker, input, cell, variant);
+    return rereadCell(ocr, input, cell, variant);
   }
   if (mode === 'categories') {
-    const { data } = await worker.recognize(upright, {}, { tsv: true });
-    return readRealtimeCategories(worker, data.tsv, width, height,
-      box => sharp(upright).extract(box).resize({ width: box.width * 3 }).grayscale().png().toBuffer());
+    const fullImage = fullScale > 1 ? await sharp(cleanPng).resize({ width: width * fullScale }).png().toBuffer() : cleanPng;
+    const { data } = await ocr.recognize(fullImage, {}, { tsv: true });
+    const tsv = fullScale > 1
+      ? data.tsv.split(/\r?\n/).map(row => {
+          const cols = row.split('\t');
+          if (cols.length < 12) return row;
+          for (const idx of [6, 7, 8, 9]) {
+            const n = Number(cols[idx]);
+            if (Number.isFinite(n)) cols[idx] = String(Math.round(n / fullScale));
+          }
+          return cols.join('\t');
+        }).join('\n')
+      : data.tsv;
+    return readRealtimeCategories(ocr, tsv, width, height,
+      box => sharp(cleanPng).extract(box).resize({ width: box.width * 3 }).png().toBuffer());
   }
   const middle = Math.floor(width / 2);
   const columns = [];
   for (const [left, columnWidth] of [[0, middle], [middle, width - middle]]) {
-    const column = await sharp(upright).extract({ left, top: 0, width: columnWidth, height }).png().toBuffer();
-    columns.push((await worker.recognize(column)).data.text);
+    const column = await sharp(cleanPng).extract({ left, top: 0, width: columnWidth, height })
+      .resize({ width: columnWidth * fullScale }).png().toBuffer();
+    columns.push((await ocr.recognize(column)).data.text);
   }
   const report = mode === 'realtime' ? parseRealtimeCards(...columns) : parseRevenueCards(...columns);
   if (!Object.keys(report.values).some(key => key !== 'progress')) {
