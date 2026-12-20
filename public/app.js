@@ -6,10 +6,13 @@ const percentFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', ma
 const inputNumberFormat = new Intl.NumberFormat('vi-VN', { useGrouping: 'always', maximumFractionDigits: 12 });
 
 function parseReportNumber(value) {
-  const text = value.trim();
+  const text = String(value ?? '').trim().replace(/\s*%$/, '');
   if (!text) return null;
-  if (/^-?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d*)?$/.test(text)) {
+  if (/^-?(?:\d+|[1-9]\d{0,2}(?:\.\d{3})+)(?:,\d*)?$/.test(text)) {
     return Number(text.replaceAll('.', '').replace(',', '.'));
+  }
+  if (/^-?[1-9]\d{0,2}(?:,\d{3})+\.\d+$/.test(text)) {
+    return Number(text.replaceAll(',', ''));
   }
   return /^-?\d+\.\d+$/.test(text) ? Number(text) : NaN;
 }
@@ -25,8 +28,16 @@ function groupNumberInput(field, event) {
   let value = original;
   const replacement = event.inputType === 'insertFromPaste' || event.inputType === 'insertReplacementText' ||
     (event.data?.length > 1 && event.data === original);
-  if (replacement && /^-?\d+\.\d+$/.test(value) && !/^-?\d{1,3}\.\d{3}$/.test(value)) {
-    value = value.replace('.', ',');
+  if (event.data === '.' && !replacement && start > 0 && value[start - 1] === '.') {
+    const rest = value.slice(0, start - 1) + value.slice(start);
+    if (!rest.includes(',')) value = value.slice(0, start - 1) + ',' + value.slice(start);
+    else value = rest;
+  } else if (replacement) {
+    if (/^-?[1-9]\d{0,2}(?:,\d{3})+\.\d+$/.test(value)) {
+      value = value.replaceAll(',', '').replace('.', ',');
+    } else if (/^-?\d+\.\d+$/.test(value) && !/^-?[1-9]\d{0,2}\.\d{3}$/.test(value)) {
+      value = value.replace('.', ',');
+    }
   }
   if (!/^-?[\d.]*(?:,\d*)?$/.test(value)) return;
   const ungrouped = value.replaceAll('.', '');
@@ -56,10 +67,20 @@ document.addEventListener('input', event => {
 
 document.addEventListener('beforeinput', event => {
   const field = event.target;
-  if (!field.matches('input[data-numeric]') || event.isComposing || !event.cancelable ||
-      field.selectionStart !== field.selectionEnd) return;
-  const position = field.selectionStart;
+  if (!field.matches('input[data-numeric]') || event.isComposing || !event.cancelable) return;
+  const start = field.selectionStart;
+  const end = field.selectionEnd;
   const value = field.value;
+  if (event.inputType === 'insertText' && event.data === '.') {
+    event.preventDefault();
+    const rest = value.slice(0, start) + value.slice(end);
+    if (rest.includes(',')) return;
+    field.setRangeText(',', start, end, 'end');
+    field.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: ',' }));
+    return;
+  }
+  if (start !== end) return;
+  const position = start;
   const backward = event.inputType === 'deleteContentBackward' && value[position - 1] === '.' && /\d/.test(value[position - 2] || '');
   const forward = event.inputType === 'deleteContentForward' && value[position] === '.' && /\d/.test(value[position + 1] || '');
   if (!backward && !forward) return;

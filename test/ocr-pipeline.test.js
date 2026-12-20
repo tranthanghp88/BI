@@ -238,3 +238,42 @@ test('colors Thi đua NH green at >= 50% and red below 50% in Excel export', asy
     ['9 / 19', 'FFBD2130', true],
   ]);
 });
+
+test('accepts dot as decimal separator and auto-groups thousands in numeric inputs', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  const src = fs.readFileSync(path.join(__dirname, '..', 'public', 'app.js'), 'utf8');
+  const ctx = { document: { getElementById: () => null } };
+  vm.runInNewContext(src.slice(0, src.indexOf('document.addEventListener')), ctx);
+
+  assert.equal(ctx.parseReportNumber('92.8'), 92.8);
+  assert.equal(ctx.parseReportNumber('92,8'), 92.8);
+  assert.equal(ctx.parseReportNumber('0.125'), 0.125);
+  assert.equal(ctx.parseReportNumber('1000'), 1000);
+  assert.equal(ctx.parseReportNumber('1.000'), 1000);
+  assert.equal(ctx.parseReportNumber('1.000,5'), 1000.5);
+  assert.equal(ctx.parseReportNumber('1,000.5'), 1000.5);
+  assert.equal(ctx.parseReportNumber('30.2%'), 30.2);
+  assert.equal(ctx.formatInputNumber(92.8), '92,8');
+  assert.equal(ctx.formatInputNumber(1000), '1.000');
+
+  const makeField = value => ({
+    value,
+    selectionStart: value.length,
+    selectionEnd: value.length,
+    selectionDirection: 'none',
+    setSelectionRange(a, b) { this.selectionStart = a; this.selectionEnd = b; },
+  });
+  const dot = makeField('92.');
+  ctx.groupNumberInput(dot, { inputType: 'insertText', data: '.' });
+  assert.equal(dot.value, '92,');
+
+  const thousand = makeField('1000');
+  ctx.groupNumberInput(thousand, { inputType: 'insertText', data: '0' });
+  assert.equal(thousand.value, '1.000');
+
+  const pasted = makeField('92.8');
+  ctx.groupNumberInput(pasted, { inputType: 'insertFromPaste', data: '92.8' });
+  assert.equal(pasted.value, '92,8');
+});
