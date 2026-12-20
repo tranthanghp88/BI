@@ -16,10 +16,10 @@ bundles = {name: here / f'{name}.zip' for name in ('engine', 'dependencies', 'ap
 target = output / 'BI-Suc-khoe-sieu-thi.exe'
 parser = argparse.ArgumentParser()
 parser.add_argument('--reuse', action='store_true')
-parser.add_argument('--name', default='BI-Suc-khoe-sieu-thi-Desktop-History.exe',
-                    choices=['BI-Suc-khoe-sieu-thi-Desktop-History.exe', 'BI-Suc-khoe-sieu-thi-Desktop-KPI.exe',
-                             'BI-Suc-khoe-sieu-thi-Desktop-DanhSach.exe'])
+parser.add_argument('--name', default='BI-Suc-khoe-sieu-thi-Desktop-v2.exe')
 args = parser.parse_args()
+if not args.name.endswith('.exe') or Path(args.name).name != args.name:
+    parser.error('--name must be a single .exe filename')
 staged = output / args.name
 
 

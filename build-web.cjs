@@ -19,12 +19,16 @@ async function build() {
   }
   await esbuild.build({ entryPoints: ['src/web-entry.js'], bundle: true, platform: 'browser', minify: true, outfile: 'dist/web.js' });
   const versionHash = createHash('sha256');
-  for (const file of ['web.js', 'ocr-review.js', 'desktop-report.js']) versionHash.update(await readFile(`dist/${file}`));
+  for (const file of ['web.js', 'app.js', 'account.js', 'ocr-review.js', 'desktop-report.js', 'style.css', 'desktop-report.css']) {
+    versionHash.update(await readFile(`dist/${file}`));
+  }
   const ocrVersion = versionHash.digest('hex').slice(0, 12);
   const html = await readFile('public/index.html', 'utf8');
   await writeFile('dist/index.html', html
-    .replace('<script src="/app.js"', `<script src="/web.js?v=${ocrVersion}" defer></script>\n  <script src="/app.js"`)
-    .replace('</head>', `<link rel="stylesheet" href="/desktop-report.css">\n  <script src="/ocr-review.js?v=${ocrVersion}" defer></script>\n  <script src="/desktop-report.js?v=${ocrVersion}" defer></script>\n</head>`));
+    .replace('href="/style.css"', `href="/style.css?v=${ocrVersion}"`)
+    .replace('<script src="/app.js"', `<script src="/web.js?v=${ocrVersion}" defer></script>\n  <script src="/app.js?v=${ocrVersion}"`)
+    .replace('<script src="/account.js"', `<script src="/account.js?v=${ocrVersion}"`)
+    .replace('</head>', `<link rel="stylesheet" href="/desktop-report.css?v=${ocrVersion}">\n  <script src="/ocr-review.js?v=${ocrVersion}" defer></script>\n  <script src="/desktop-report.js?v=${ocrVersion}" defer></script>\n</head>`));
 }
 
 build().catch(error => { console.error(error); process.exitCode = 1; });

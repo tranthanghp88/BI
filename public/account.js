@@ -2,38 +2,52 @@
   const get = id => document.getElementById(id);
   const pageSize = 20;
   const table = 'bi_scan_reports';
+  const prefsTable = 'bi_account_preferences';
   const rosterKey = 'bi_manual_roster_v1';
+  const shopsKey = 'bi_shops_v1';
   let client;
   let authConfig;
   let user;
   let offset = 0;
   let generation = 0;
+  let prefsTableMissing = false;
   globalThis.BIAccount = {
     async sessionToken() {
       if (!client || !user) return null;
       const { data } = await client.auth.getSession();
       return data.session?.access_token || null;
     },
-    readRoster: owner => rosterRequest(owner),
-    saveRoster: (owner, roster) => rosterRequest(owner, roster),
-    readShops: owner => rosterRequest(owner, undefined, 'bi_shops_v1'),
-    saveShops: (owner, shops) => rosterRequest(owner, shops, 'bi_shops_v1'),
+    readRoster: owner => preferenceRequest(owner, 'roster', rosterKey),
+    saveRoster: (owner, roster) => preferenceRequest(owner, 'roster', rosterKey, roster),
+    readShops: owner => preferenceRequest(owner, 'shops', shopsKey),
+    saveShops: (owner, shops) => preferenceRequest(owner, 'shops', shopsKey, shops),
   };
 
-  async function rosterRequest(owner, roster, key = rosterKey) {
+  function isMissingPrefsTable(error) {
+    if (!error) return false;
+    const code = String(error.code || '');
+    const msg = String(error.message || '');
+    return code === 'PGRST205' || code === '42P01' || error.status === 404 ||
+      /bi_account_preferences|schema cache|does not exist/i.test(msg);
+  }
+
+  async function requireSession(owner) {
     if (!client || !owner || user?.id !== owner) throw new Error('Tài khoản đã thay đổi.');
     const { data, error } = await client.auth.getSession();
     const session = data?.session;
     if (error || session?.user?.id !== owner || !session.access_token || user?.id !== owner) {
       throw new Error('Phiên đăng nhập đã thay đổi.');
     }
-    // Bind the request to this session even if the active account changes while it is in flight.
+    return session;
+  }
+
+  async function legacyMetadataRequest(owner, session, key, value) {
     const headers = { apikey: authConfig.publishableKey, Authorization: `Bearer ${session.access_token}` };
     const options = { headers, cache: 'no-store', signal: AbortSignal.timeout(10000) };
-    if (roster !== undefined) {
+    if (value !== undefined) {
       headers['Content-Type'] = 'application/json';
       options.method = 'PUT';
-      options.body = JSON.stringify({ data: { [key]: roster } });
+      options.body = JSON.stringify({ data: { [key]: value } });
     }
     const response = await fetch(`${authConfig.url}/auth/v1/user`, options);
     if (!response.ok) throw new Error('Không đồng bộ được danh sách.');
@@ -41,8 +55,71 @@
     const account = payload.user ?? payload;
     if (account.id !== owner) throw new Error('Phiên đăng nhập đã thay đổi.');
     const saved = account.user_metadata?.[key] ?? null;
-    if (roster !== undefined && !saved) throw new Error('Dịch vụ chưa xác nhận lưu danh sách.');
+    if (value !== undefined && value !== null && !saved) throw new Error('Dịch vụ chưa xác nhận lưu danh sách.');
     return saved;
+  }
+
+  async function clearLegacyMetadata(owner, session, key) {
+    if (session.user?.user_metadata?.[key] == null) return;
+    try {
+      await legacyMetadataRequest(owner, session, key, null);
+    } catch { /* Best-effort cleanup of legacy JWT metadata. */ }
+  }
+
+  async function writePreferenceRow(owner, column, value) {
+    const now = new Date().toISOString();
+    const updated = await client.from(prefsTable)
+      .update({ [column]: value, updated_at: now })
+      .eq('owner_id', owner)
+      .select(column)
+      .maybeSingle();
+    if (updated.error) return updated;
+    if (updated.data) return updated;
+    const inserted = await client.from(prefsTable)
+      .insert({ owner_id: owner, [column]: value, updated_at: now })
+      .select(column)
+      .single();
+    if (inserted.error?.code === '23505') {
+      return client.from(prefsTable)
+        .update({ [column]: value, updated_at: now })
+        .eq('owner_id', owner)
+        .select(column)
+        .single();
+    }
+    return inserted;
+  }
+
+  async function preferenceRequest(owner, column, legacyKey, value) {
+    const session = await requireSession(owner);
+    if (!prefsTableMissing) {
+      if (value === undefined) {
+        const { data, error } = await client.from(prefsTable).select(column).eq('owner_id', owner).maybeSingle();
+        if (user?.id !== owner) throw new Error('Phiên đăng nhập đã thay đổi.');
+        if (!error) {
+          if (data && data[column] != null) return data[column];
+          // Migrate legacy user_metadata value into the dedicated table once, then clear JWT metadata.
+          const legacy = session.user?.user_metadata?.[legacyKey] ?? await legacyMetadataRequest(owner, session, legacyKey).catch(() => null);
+          if (legacy != null) {
+            const migrated = await writePreferenceRow(owner, column, legacy);
+            if (!migrated.error) await clearLegacyMetadata(owner, session, legacyKey);
+            return legacy;
+          }
+          return null;
+        }
+        if (isMissingPrefsTable(error)) prefsTableMissing = true;
+        else throw new Error('Không đồng bộ được danh sách.');
+      } else {
+        const { data, error } = await writePreferenceRow(owner, column, value);
+        if (user?.id !== owner) throw new Error('Phiên đăng nhập đã thay đổi.');
+        if (!error) {
+          await clearLegacyMetadata(owner, session, legacyKey);
+          return data?.[column] ?? value;
+        }
+        if (isMissingPrefsTable(error)) prefsTableMissing = true;
+        else throw new Error('Không đồng bộ được danh sách.');
+      }
+    }
+    return legacyMetadataRequest(owner, session, legacyKey, value);
   }
 
   function status(message, error = false, id = 'accountStatus') {
@@ -68,6 +145,7 @@
   function showAccount(session) {
     const previous = user?.id;
     user = session?.user;
+    if (previous !== user?.id) prefsTableMissing = false;
     document.dispatchEvent(new CustomEvent('bi:account-changed', { detail: user?.id || null }));
     show('loginForm', !user);
     show('logoutBtn', Boolean(user));

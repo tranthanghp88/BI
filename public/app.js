@@ -625,15 +625,24 @@ function setShopDataBusy(busy) {
   for (const id of ['shopCode', 'shopName', 'chooseShop', 'saveShop']) $(id).disabled = busy;
 }
 
+function syncShopLock() {
+  const loggedIn = Boolean(shopAccount);
+  reportShopCode.disabled = !loggedIn;
+  $('shopInput').readOnly = loggedIn;
+  $('shopInput').placeholder = loggedIn ? 'Tự điền theo Mã kho' : 'Nhập tên siêu thị';
+  $('shopDataBtn').classList.toggle('hidden', !loggedIn);
+}
+syncShopLock();
+
 document.addEventListener('bi:account-changed', event => {
   if (event.detail === shopAccount) return;
   shopAccount = event.detail;
   shopLookup = undefined;
   reportShopCode.value = '';
-  reportShopCode.disabled = !shopAccount;
+  if (shopAccount) showShopName('');
   shopRequest++;
   savedShops = undefined;
-  $('shopDataBtn').classList.toggle('hidden', !shopAccount);
+  syncShopLock();
   shopDataPanel.close();
 });
 
