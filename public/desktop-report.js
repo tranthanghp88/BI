@@ -1,17 +1,18 @@
 (() => {
   const titles = { people: 'Nhân viên', store: 'Lũy kế siêu thị', realtime: 'Realtime' };
   const columns = {
-    people: { id: 'User', name: 'Họ tên', revenue: 'Doanh thu QĐ', target: 'Target cá nhân', projected: '% dự kiến', deferred: 'DT trả chậm', installmentRate: 'Tỷ trọng trả chậm (%)', bill: 'Lượt bill', attachment: 'Bán kèm (%)', note: 'Nhận xét của QL' },
+    people: { id: 'User', name: 'Họ tên', revenue: 'Doanh thu QĐ', target: 'Target cá nhân', projected: '% HT Target', deferred: 'DT trả chậm', installmentRate: 'Tỷ trọng trả chậm (%)', bill: 'Lượt bill', attachment: 'Bán kèm (%)', note: 'Nhận xét của QL' },
     categories: { name: 'Ngành hàng', unit: 'Đơn vị', target: 'Target ngày', actual: 'Thực hiện', rate: '% HT ngày' },
     monthly: { name: 'Ngành hàng', unit: 'Đơn vị', target: 'Target tháng', actual: 'Lũy kế', projected: '% dự kiến' },
     detail: { id: 'User', name: 'Ngành hàng', basis: 'Kỳ nguồn', target: 'Target', actual: 'Thực hiện', completion: '% HT thực tế', projected: '% dự kiến' },
   };
   const totals = {
     store: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target tháng (triệu)', forecast: 'Doanh thu dự kiến (triệu)', forecastRate: '% HT dự kiến', ssg: 'SSG lũy kế (%)', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', conversion: 'TLPVTC (%)', profit: '% HT LNQĐ', ebill: '% E bill' },
-    realtime: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target ngày (triệu)', forecast: 'DT dự kiến ngày (triệu)', completion: '% HT target ngày theo ảnh', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', ssg: 'SSG hôm nay (%)' },
+    realtime: { actual: 'Doanh thu QĐ (triệu)', loan: 'DT QĐ khoản vay (triệu)', target: 'Target ngày (triệu)', forecast: 'DT dự kiến ngày (triệu)', completion: '% HT Target ngày', installment: 'Tỷ trọng trả chậm (%)', growth3m: 'TT vs TB 3 tháng (%)', ssg: 'SSG hôm nay (%)' },
   };
   const hiddenStoreMetrics = new Set(['growth3m','conversion','profit','ebill']);
   const hiddenRealtimeMetrics = new Set(['growth3m']);
+  const hiddenPeopleCols = new Set(['bill', 'attachment']);
   const shop = $('shopInput');
   shop.maxLength = 100;
   const scanCard = $('dropzone').closest('section');
@@ -61,7 +62,7 @@
         <div class="dashboard-fields">
           <label data-template="store">Target tháng (triệu)<input name="store_target" data-numeric="decimal" inputmode="decimal"></label>
           <label data-template="realtime">Target tháng (triệu, nhập tay)<input name="realtime_monthlyTarget" data-numeric="decimal" inputmode="decimal"></label>
-          <label data-day-allocation>Kỳ vọng tháng (%)<input name="expectedPercent" value="120" data-numeric="decimal" inputmode="decimal"></label>
+          <input type="hidden" name="expectedPercent" value="120">
           <input type="hidden" name="weekdayWeight" value="147">
           <input type="hidden" name="weekendWeight" value="214">
           <label data-template="store" data-day-allocation>Target ngày (triệu)<input name="dayGoal" data-numeric="decimal" inputmode="decimal"></label>
@@ -84,7 +85,8 @@
       </fieldset>
       ${Object.entries(columns).map(([kind, labels]) => `
         <details data-editor="${kind}"><summary>${{people:'Số liệu nhân viên và nhận xét',categories:'Ngành hàng siêu thị theo ngày',monthly:'Ngành hàng siêu thị lũy kế',detail:'Thi đua theo từng nhân viên'}[kind]}</summary>
-          <div class="table-scroll"><table><thead><tr>${Object.entries(labels).map(([key, label]) => `<th scope="col" data-col="${key}"${kind === 'monthly' && key === 'unit' ? ' hidden' : ''}>${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
+          ${kind === 'detail' ? '<div class="detail-filters"><label>Lọc User<select data-detail-filter="user"><option value="">Tất cả nhân viên</option></select></label><label>Lọc Ngành hàng<select data-detail-filter="category"><option value="">Tất cả ngành hàng</option></select></label><button type="button" class="link-button" data-detail-filter-clear hidden>Xóa lọc</button><span class="subtle" data-detail-filter-count></span></div>' : ''}
+          <div class="table-scroll"><table><thead><tr>${Object.entries(labels).map(([key, label]) => `<th scope="col" data-col="${key}"${(kind === 'monthly' && key === 'unit') || (kind === 'people' && hiddenPeopleCols.has(key)) ? ' hidden' : ''}>${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
           <button type="button" class="button secondary" data-add="${kind}">Thêm dòng</button>
         </details>`).join('')}
       <details data-people-only data-guest-categories>
@@ -97,6 +99,12 @@
         <div class="roster-body">
           <div class="roster-toolbar">
             <label class="check-field"><input type="checkbox" name="useRoster"> Lọc theo danh sách nhập tay</label>
+            <label class="roster-default-target">Target siêu thị (triệu)
+              <input name="rosterStoreTarget" data-numeric="decimal" inputmode="decimal" placeholder="Nhập Target tháng siêu thị">
+            </label>
+            <label class="roster-default-target">Tỉ trọng target (%)
+              <input name="rosterExpectedPercent" data-numeric="decimal" inputmode="decimal" value="120" placeholder="120">
+            </label>
             <label class="roster-default-target">Target cá nhân chung (triệu)
               <input name="rosterDefaultTarget" data-numeric="decimal" inputmode="decimal" placeholder="Nhập 1 lần tự điền tất cả NV">
             </label>
@@ -108,6 +116,7 @@
           </details>
           <details class="roster-subpanel">
             <summary>Danh sách NH</summary>
+            <div class="roster-category-head"><span>Tên ngành hàng</span><span>Target siêu thị</span><span>Target cá nhân</span><span></span><span></span></div>
             <div data-roster-categories></div>
           </details>
           <div class="roster-actions">
@@ -188,10 +197,48 @@
   }
   const pct = value => Number.isFinite(value) ? value / 100 : null;
   const roundAmount = value => Number.isFinite(value) ? Number(value.toFixed(2)) : null;
-  const calcProjectedPercent = (revenue, target) =>
-    Number.isFinite(revenue) && Number.isFinite(target) && target > 0
-      ? Number(((revenue / target) * 100).toFixed(1))
+  const parseCloseHourNumber = value => ({ '21:00': 21, '21:30': 21.5, '22:00': 22 }[value] ?? 22);
+  function monthlyProjectionFactor(date = readReportDate(), storeActual = null, storeForecast = null) {
+    const act = Number.isFinite(storeActual) ? storeActual : parseReportNumber(field('store_actual')?.value || '');
+    const fc = Number.isFinite(storeForecast) ? storeForecast : parseReportNumber(field('store_forecast')?.value || '');
+    if (Number.isFinite(act) && act > 0 && Number.isFinite(fc) && fc > 0) return fc / act;
+    if (!date) return null;
+    const [year, month, day] = date.split('-').map(Number);
+    if (!year || !month || !day || day <= 1) return null;
+    const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return daysInMonth / (day - 1);
+  }
+  function realtimeLinearFactor(timeText = field('realtimeTime')?.value, closeHour = globalThis.BIGetShopCloseHour?.()) {
+    const match = String(timeText || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return null;
+    const openH = 8;
+    const closeH = parseCloseHourNumber(closeHour);
+    const totalH = closeH - openH;
+    const elapsedH = Number(match[1]) + Number(match[2]) / 60 - openH;
+    if (totalH <= 0 || elapsedH <= 0) return null;
+    return totalH / Math.min(elapsedH, totalH);
+  }
+  function realtimeProjectionFactor(timeText = field('realtimeTime')?.value, closeHour = globalThis.BIGetShopCloseHour?.(), rtActual = null, rtForecast = null) {
+    const act = Number.isFinite(rtActual) ? rtActual : parseReportNumber(field('realtime_actual')?.value || '');
+    const fc = Number.isFinite(rtForecast) ? rtForecast : parseReportNumber(field('realtime_forecast')?.value || '');
+    if (Number.isFinite(act) && act > 0 && Number.isFinite(fc) && fc > 0) return fc / act;
+    return realtimeLinearFactor(timeText, closeHour);
+  }
+  function activeProjectionFactor(mode = choice.value, date = readReportDate(), timeText = field('realtimeTime')?.value, context = {}) {
+    return mode === 'realtime'
+      ? realtimeProjectionFactor(timeText, undefined, context.rtActual, context.rtForecast)
+      : monthlyProjectionFactor(date, context.storeActual, context.storeForecast);
+  }
+  const calcActualPercent = (actual, target) =>
+    Number.isFinite(actual) && Number.isFinite(target) && target > 0
+      ? Number(((actual / target) * 100).toFixed(1))
       : null;
+  function calcProjectedPercent(actual, target, mode = choice.value, date = readReportDate(), timeText = field('realtimeTime')?.value, context = {}) {
+    if (!Number.isFinite(actual) || !Number.isFinite(target) || target <= 0) return null;
+    const factor = activeProjectionFactor(mode, date, timeText, context);
+    if (!Number.isFinite(factor)) return null;
+    return Number((((actual * factor) / target) * 100).toFixed(1));
+  }
   const isStaff = id => !/^online$/i.test(id || '');
   let cloudOverview = false;
   const competition = panel.querySelector('[data-competition-list]');
@@ -200,6 +247,8 @@
   let rosterOwner = null;
   let roster = [];
   let rosterCategories = [];
+  let rosterStoreTarget = null;
+  let rosterExpectedPercent = 120;
   let rosterEnabled = false;
   let rosterLocal;
   let rosterEdited = false;
@@ -207,6 +256,8 @@
   const rosterEditor = panel.querySelector('[data-roster]');
   const rosterStatus = rosterEditor.querySelector('[data-roster-status]');
   const rosterSave = rosterEditor.querySelector('[data-save-roster]');
+  const rosterStoreTargetInput = field('rosterStoreTarget');
+  const rosterExpectedPercentInput = field('rosterExpectedPercent');
   const rosterDefaultTarget = field('rosterDefaultTarget');
   const rosterPeopleList = panel.querySelector('[data-roster-people]');
   const rosterCategoryList = panel.querySelector('[data-roster-categories]');
@@ -272,13 +323,36 @@
       input.value = shared;
     }
   });
+  rosterExpectedPercentInput.addEventListener('input', () => {
+    const val = parseReportNumber(rosterExpectedPercentInput.value);
+    if (Number.isFinite(val) && val > 0) {
+      field('expectedPercent').value = formatInputNumber(val);
+      showTargetAllocation();
+      recalculateDerivedFields();
+    }
+  });
   function addRosterCategory(item = {}, after) {
     const row = document.createElement('div');
     row.className = 'roster-category-row';
     const name = document.createElement('input');
+    name.dataset.rosterCatName = '';
     name.value = item.name || '';
     name.placeholder = 'Tên ngành hàng';
     name.setAttribute('aria-label', 'Tên ngành hàng nhập tay');
+    const shopTarget = document.createElement('input');
+    shopTarget.dataset.rosterCatShop = '';
+    shopTarget.dataset.numeric = 'decimal';
+    shopTarget.inputMode = 'decimal';
+    shopTarget.value = formatInputNumber(item.shopTarget);
+    shopTarget.placeholder = 'Target ST';
+    shopTarget.setAttribute('aria-label', 'Target siêu thị ngành hàng');
+    const personalTarget = document.createElement('input');
+    personalTarget.dataset.rosterCatPersonal = '';
+    personalTarget.dataset.numeric = 'decimal';
+    personalTarget.inputMode = 'decimal';
+    personalTarget.value = formatInputNumber(item.personalTarget);
+    personalTarget.placeholder = 'Target CN';
+    personalTarget.setAttribute('aria-label', 'Target cá nhân ngành hàng');
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.textContent = '×';
@@ -298,19 +372,29 @@
       rosterEdited = true;
       addRosterCategory({}, row).focus();
     };
-    row.append(name, add, remove);
+    row.append(name, shopTarget, personalTarget, add, remove);
     if (after) after.after(row);
     else rosterCategoryList.append(row);
     return name;
   }
   function rosterData(value) {
     if (!Array.isArray(value?.rows) || !Array.isArray(value?.categories) ||
+      (value.storeTarget != null && !Number.isFinite(value.storeTarget)) ||
+      (value.expectedPercent != null && (!Number.isFinite(value.expectedPercent) || value.expectedPercent <= 0)) ||
       !value.rows.every(person => typeof person?.id === 'string' && typeof person.name === 'string' &&
         (person.target == null || Number.isFinite(person.target))) ||
-      !value.categories.every(item => typeof item?.name === 'string')) return null;
+      !value.categories.every(item => typeof item?.name === 'string' &&
+        (item.shopTarget == null || Number.isFinite(item.shopTarget)) &&
+        (item.personalTarget == null || Number.isFinite(item.personalTarget)))) return null;
     return {
+      ...(Number.isFinite(value.storeTarget) ? { storeTarget: value.storeTarget } : {}),
+      ...(Number.isFinite(value.expectedPercent) && value.expectedPercent > 0 ? { expectedPercent: value.expectedPercent } : {}),
       rows: value.rows.map(({ id, name, target }) => ({ id, name, ...(Number.isFinite(target) ? { target } : {}) })),
-      categories: value.categories.map(({ name }) => ({ name })),
+      categories: value.categories.map(({ name, shopTarget, personalTarget }) => ({
+        name,
+        ...(Number.isFinite(shopTarget) ? { shopTarget } : {}),
+        ...(Number.isFinite(personalTarget) ? { personalTarget } : {}),
+      })),
       enabled: value.enabled === true,
     };
   }
@@ -343,43 +427,92 @@
     return { byId, byName };
   }
 
-  function applyRosterToPeople(snapshot, { overwriteTarget = false, includeMissing = false } = {}) {
-    if (!roster.length) return false;
-    const { byId, byName } = rosterLookup();
+  function rosterCategoryLookup() {
+    const map = new Map();
+    for (const item of rosterCategories) {
+      if (!item.name) continue;
+      map.set(normalizeName(item.name), item);
+    }
+    return map;
+  }
+
+  function applyRosterToData(snapshot, { overwriteTarget = false, includeMissing = false } = {}) {
     let changed = false;
-    const matchedIds = new Set();
-    for (const person of snapshot.people) {
-      let entry = person.id ? byId.get(person.id.toLowerCase()) : null;
-      if (!entry && !person.id && person.name) {
-        const matches = byName.get(normalizeName(person.name)) || [];
-        if (matches.length === 1) entry = matches[0];
+    const mode = snapshot.chosen || choice.value;
+    if (Number.isFinite(rosterStoreTarget)) {
+      snapshot.store ||= {};
+      snapshot.realtime ||= {};
+      if (overwriteTarget || snapshot.store.target == null) {
+        if (snapshot.store.target !== rosterStoreTarget) { snapshot.store.target = rosterStoreTarget; changed = true; }
       }
-      if (!entry) continue;
-      matchedIds.add(entry.id.toLowerCase());
-      if (person.id !== entry.id) { person.id = entry.id; changed = true; }
-      if (person.name !== entry.name) { person.name = entry.name; changed = true; }
-      if (Number.isFinite(entry.target) && (overwriteTarget || person.target == null)) {
-        if (person.target !== entry.target) { person.target = entry.target; changed = true; }
-      }
-      const projected = calcProjectedPercent(person.revenue, person.target);
-      if (projected !== null && person.projected !== projected) {
-        person.projected = projected;
-        changed = true;
+      if (overwriteTarget || snapshot.realtime.monthlyTarget == null) {
+        if (snapshot.realtime.monthlyTarget !== rosterStoreTarget) { snapshot.realtime.monthlyTarget = rosterStoreTarget; changed = true; }
       }
     }
-    if (rosterEnabled && (includeMissing || snapshot.people.length > 0)) {
-      const byLower = new Map(snapshot.people.filter(p => p.id).map(p => [p.id.toLowerCase(), p]));
-      const next = roster.map(entry => {
-        const existing = byLower.get(entry.id.toLowerCase());
-        const target = Number.isFinite(entry.target) && (overwriteTarget || existing?.target == null)
-          ? entry.target : (existing?.target ?? null);
-        const revenue = existing?.revenue ?? null;
-        const projected = calcProjectedPercent(revenue, target) ?? existing?.projected ?? null;
-        return { ...existing, id: entry.id, name: entry.name, target, projected };
-      });
-      if (JSON.stringify(next) !== JSON.stringify(snapshot.people)) {
-        snapshot.people = next;
-        changed = true;
+    if (roster.length) {
+      const { byId, byName } = rosterLookup();
+      for (const person of snapshot.people) {
+        let entry = person.id ? byId.get(person.id.toLowerCase()) : null;
+        if (!entry && !person.id && person.name) {
+          const matches = byName.get(normalizeName(person.name)) || [];
+          if (matches.length === 1) entry = matches[0];
+        }
+        if (!entry) continue;
+        if (person.id !== entry.id) { person.id = entry.id; changed = true; }
+        if (person.name !== entry.name) { person.name = entry.name; changed = true; }
+        if (Number.isFinite(entry.target) && (overwriteTarget || person.target == null)) {
+          if (person.target !== entry.target) { person.target = entry.target; changed = true; }
+        }
+        const projected = calcActualPercent(person.revenue, person.target);
+        if (projected !== null && person.projected !== projected) {
+          person.projected = projected;
+          changed = true;
+        }
+      }
+      if (rosterEnabled && (includeMissing || snapshot.people.length > 0)) {
+        const byLower = new Map(snapshot.people.filter(p => p.id).map(p => [p.id.toLowerCase(), p]));
+        const next = roster.map(entry => {
+          const existing = byLower.get(entry.id.toLowerCase());
+          const target = Number.isFinite(entry.target) && (overwriteTarget || existing?.target == null)
+            ? entry.target : (existing?.target ?? null);
+          const revenue = existing?.revenue ?? null;
+          const projected = calcActualPercent(revenue, target) ?? existing?.projected ?? null;
+          return { ...existing, id: entry.id, name: entry.name, target, projected };
+        });
+        if (JSON.stringify(next) !== JSON.stringify(snapshot.people)) {
+          snapshot.people = next;
+          changed = true;
+        }
+      }
+    }
+    if (rosterCategories.length) {
+      const catByKey = rosterCategoryLookup();
+      const rosterCatNames = rosterCategories.map(item => item.name);
+      const ctx = { storeActual: snapshot.store?.actual, storeForecast: snapshot.store?.forecast, rtActual: snapshot.realtime?.actual, rtForecast: snapshot.realtime?.forecast };
+      for (const row of snapshot.monthlyCategories || []) {
+        const resolved = matchCategoryName(row.name, rosterCatNames);
+        const cat = catByKey.get(normalizeName(resolved));
+        if (!cat) continue;
+        if (row.name !== cat.name) { row.name = cat.name; changed = true; }
+        if (Number.isFinite(cat.shopTarget) && (overwriteTarget || row.target == null)) {
+          if (row.target !== cat.shopTarget) { row.target = cat.shopTarget; changed = true; }
+        }
+        const projected = calcProjectedPercent(row.actual, row.target, 'store', readReportDate(), undefined, ctx);
+        if (projected !== null && row.projected !== projected) { row.projected = projected; changed = true; }
+      }
+      for (const row of snapshot.detail || []) {
+        const resolved = matchCategoryName(row.name, rosterCatNames);
+        const cat = catByKey.get(normalizeName(resolved));
+        if (!cat) continue;
+        if (row.name !== cat.name) { row.name = cat.name; changed = true; }
+        if (Number.isFinite(cat.personalTarget) && (overwriteTarget || row.target == null)) {
+          if (row.target !== cat.personalTarget) { row.target = cat.personalTarget; changed = true; }
+        }
+        const completion = calcActualPercent(row.actual, row.target);
+        if (completion !== null && row.completion !== completion) { row.completion = completion; changed = true; }
+        const rowMode = row.basis === 'daily' || mode === 'realtime' ? 'realtime' : 'store';
+        const projected = calcProjectedPercent(row.actual, row.target, rowMode, readReportDate(), snapshot.realtime?.time, ctx);
+        if (projected !== null && row.projected !== projected) { row.projected = projected; changed = true; }
       }
     }
     return changed;
@@ -388,13 +521,18 @@
   function applyRoster(data) {
     roster = data?.rows ?? [];
     rosterCategories = data?.categories ?? [];
+    rosterStoreTarget = Number.isFinite(data?.storeTarget) ? data.storeTarget : null;
+    rosterExpectedPercent = Number.isFinite(data?.expectedPercent) && data.expectedPercent > 0 ? data.expectedPercent : 120;
     rosterEnabled = data?.enabled === true;
+    field('expectedPercent').value = formatInputNumber(rosterExpectedPercent);
     canvas.hidden = true;
   }
 
   function renderRoster(data) {
     applyRoster(data);
     field('useRoster').checked = rosterEnabled;
+    rosterStoreTargetInput.value = formatInputNumber(rosterStoreTarget);
+    rosterExpectedPercentInput.value = formatInputNumber(rosterExpectedPercent);
     const targetCounts = new Map();
     for (const person of roster) {
       if (Number.isFinite(person.target)) targetCounts.set(person.target, (targetCounts.get(person.target) || 0) + 1);
@@ -409,6 +547,12 @@
       for (const item of rosterCategories) addRosterCategory(item);
       if (!rosterCategories.length) addRosterCategory();
     }
+    if (Number.isFinite(rosterStoreTarget)) {
+      if (!field('store_target').value.trim()) field('store_target').value = formatInputNumber(rosterStoreTarget);
+      if (!realtimeMonth.value.trim()) realtimeMonth.value = formatInputNumber(rosterStoreTarget);
+    }
+    showTargetAllocation();
+    recalculateDerivedFields();
   }
 
   async function syncRoster() {
@@ -436,10 +580,8 @@
         }
         if (!matches) {
           renderRoster(remote);
-          if (tbody('people').rows.length) {
-            const latest = capture();
-            if (applyRosterToPeople(latest, { overwriteTarget: false })) restore(latest);
-          }
+          const latest = capture();
+          if (applyRosterToData(latest, { overwriteTarget: false })) restore(latest);
         }
         cacheRoster(remote, 'cloud');
         rosterStatus.textContent = 'Đã tải danh sách từ tài khoản.';
@@ -496,8 +638,44 @@
       ids.add(id.toLowerCase());
       entries.push({ id, name, ...(Number.isFinite(target) ? { target } : {}) });
     }
-    const categories = Array.from(rosterCategoryList.children, row => ({ name: row.querySelector('input').value.trim() }))
-      .filter(item => item.name);
+    const storeTargetText = rosterStoreTargetInput.value.trim();
+    const storeTarget = storeTargetText ? parseReportNumber(storeTargetText) : null;
+    if (storeTargetText && (!Number.isFinite(storeTarget) || storeTarget < 0)) {
+      rosterStatus.textContent = 'Target siêu thị không hợp lệ.';
+      return;
+    }
+    const expectedText = rosterExpectedPercentInput.value.trim();
+    const expectedPercent = expectedText ? parseReportNumber(expectedText) : 120;
+    if (!Number.isFinite(expectedPercent) || expectedPercent <= 0) {
+      rosterStatus.textContent = 'Tỉ trọng target (%) phải lớn hơn 0.';
+      return;
+    }
+    const categories = [];
+    for (const [index, row] of Array.from(rosterCategoryList.children).entries()) {
+      const name = row.querySelector('[data-roster-cat-name]').value.trim();
+      const shopText = row.querySelector('[data-roster-cat-shop]').value.trim();
+      const personalText = row.querySelector('[data-roster-cat-personal]').value.trim();
+      if (!name && !shopText && !personalText) continue;
+      if (!name) {
+        rosterStatus.textContent = `Dòng NH ${index + 1} cần tên ngành hàng.`;
+        return;
+      }
+      const shopTarget = shopText ? parseReportNumber(shopText) : null;
+      const personalTarget = personalText ? parseReportNumber(personalText) : null;
+      if (shopText && (!Number.isFinite(shopTarget) || shopTarget < 0)) {
+        rosterStatus.textContent = `Dòng NH ${index + 1} có Target siêu thị không hợp lệ.`;
+        return;
+      }
+      if (personalText && (!Number.isFinite(personalTarget) || personalTarget < 0)) {
+        rosterStatus.textContent = `Dòng NH ${index + 1} có Target cá nhân không hợp lệ.`;
+        return;
+      }
+      categories.push({
+        name,
+        ...(Number.isFinite(shopTarget) ? { shopTarget } : {}),
+        ...(Number.isFinite(personalTarget) ? { personalTarget } : {}),
+      });
+    }
     if (new Set(categories.map(item => normalizeName(item.name))).size !== categories.length) {
       rosterStatus.textContent = 'Danh sách NH có tên bị trùng.';
       return;
@@ -508,13 +686,22 @@
     }
     const owner = rosterOwner;
     const version = rosterVersion;
-    const data = { rows: entries, categories, enabled: field('useRoster').checked };
+    const data = {
+      ...(Number.isFinite(storeTarget) ? { storeTarget } : {}),
+      expectedPercent,
+      rows: entries,
+      categories,
+      enabled: field('useRoster').checked,
+    };
     const saved = cacheRoster(data, 'pending');
     applyRoster(data);
-    if (entries.length && (tbody('people').rows.length || data.enabled)) {
-      const latest = capture();
-      if (applyRosterToPeople(latest, { overwriteTarget: true, includeMissing: data.enabled })) restore(latest);
+    const latest = capture();
+    latest.goals.expectedPercent = formatInputNumber(expectedPercent);
+    if (applyRosterToData(latest, { overwriteTarget: true, includeMissing: data.enabled })) {
+      restore(latest);
     }
+    showTargetAllocation();
+    recalculateDerivedFields();
     rosterEdited = false;
     rosterSave.disabled = true;
     rosterStatus.textContent = 'Đang đồng bộ danh sách…';
@@ -618,7 +805,7 @@
       const cell = row.insertCell();
       cell.dataset.col = key;
       cell.hidden = (kind === 'monthly' && key === 'unit') ||
-        (kind === 'people' && choice.value === 'realtime' && !realtimePeopleCols.has(key));
+        (kind === 'people' && (hiddenPeopleCols.has(key) || (choice.value === 'realtime' && !realtimePeopleCols.has(key))));
       if (kind === 'people' && key === 'projected') {
         const wrap = document.createElement('span');
         wrap.className = 'percent-input';
@@ -636,9 +823,11 @@
     remove.textContent = 'Bỏ dòng';
     remove.onclick = () => {
       row.remove();
+      if (kind === 'detail') refreshDetailFilters();
       if (kind !== 'people') showCompetition(capture());
     };
     row.insertCell().append(remove);
+    if (kind === 'detail') refreshDetailFilters();
   }
   function rows(kind) {
     return Array.from(tbody(kind).rows, row => {
@@ -651,6 +840,146 @@
   }
   const realtimePeopleCols = new Set(['id', 'name', 'revenue', 'deferred', 'installmentRate']);
   const layoutChoice = panel.querySelector('[data-layout-choice]');
+  const detailUserFilter = panel.querySelector('[data-detail-filter="user"]');
+  const detailCategoryFilter = panel.querySelector('[data-detail-filter="category"]');
+  const detailFilterClear = panel.querySelector('[data-detail-filter-clear]');
+  const detailFilterCount = panel.querySelector('[data-detail-filter-count]');
+  function applyDetailFilters() {
+    const userVal = detailUserFilter.value;
+    const catVal = detailCategoryFilter.value;
+    const allRows = Array.from(tbody('detail').rows);
+    let shown = 0;
+    for (const tr of allRows) {
+      const rowUser = (tr.querySelector('[data-key="id"]')?.value || '').trim().toLowerCase();
+      const rowCat = normalizeName(tr.querySelector('[data-key="name"]')?.value || '');
+      const visible = (!userVal || rowUser === userVal) && (!catVal || rowCat === catVal);
+      tr.hidden = !visible;
+      if (visible) shown++;
+    }
+    const active = Boolean(userVal || catVal);
+    detailFilterClear.hidden = !active;
+    detailFilterCount.textContent = allRows.length
+      ? active ? `Đang hiện ${shown}/${allRows.length} dòng` : `${allRows.length} dòng`
+      : '';
+  }
+  function refreshDetailFilters() {
+    const prevUser = detailUserFilter.value;
+    const prevCat = detailCategoryFilter.value;
+    const nameById = new Map();
+    for (const p of roster) if (p.id && p.name) nameById.set(p.id.toLowerCase(), p.name);
+    for (const tr of tbody('people').rows) {
+      const id = tr.querySelector('[data-key="id"]')?.value.trim();
+      const name = tr.querySelector('[data-key="name"]')?.value.trim();
+      if (id && name && !nameById.has(id.toLowerCase())) nameById.set(id.toLowerCase(), name);
+    }
+    const users = new Map();
+    const cats = new Map();
+    for (const tr of tbody('detail').rows) {
+      const id = tr.querySelector('[data-key="id"]')?.value.trim();
+      if (id) {
+        const key = id.toLowerCase();
+        if (!users.has(key)) users.set(key, nameById.has(key) ? `${id} - ${nameById.get(key)}` : id);
+      }
+      const cat = tr.querySelector('[data-key="name"]')?.value.trim();
+      if (cat) {
+        const key = normalizeName(cat);
+        if (!cats.has(key)) cats.set(key, cat);
+      }
+    }
+    detailUserFilter.replaceChildren(new Option('Tất cả nhân viên', ''));
+    for (const [key, label] of [...users.entries()].sort((a, b) => a[1].localeCompare(b[1], 'vi'))) {
+      detailUserFilter.add(new Option(label, key));
+    }
+    detailUserFilter.value = users.has(prevUser) ? prevUser : '';
+    detailCategoryFilter.replaceChildren(new Option('Tất cả ngành hàng', ''));
+    for (const [key, label] of [...cats.entries()].sort((a, b) => a[1].localeCompare(b[1], 'vi'))) {
+      detailCategoryFilter.add(new Option(label, key));
+    }
+    detailCategoryFilter.value = cats.has(prevCat) ? prevCat : '';
+    applyDetailFilters();
+  }
+  detailUserFilter.addEventListener('change', applyDetailFilters);
+  detailCategoryFilter.addEventListener('change', applyDetailFilters);
+  detailFilterClear.addEventListener('click', () => {
+    detailUserFilter.value = '';
+    detailCategoryFilter.value = '';
+    applyDetailFilters();
+  });
+
+  function recalculateStoreMetrics() {
+    const date = readReportDate();
+    const storeActual = parseReportNumber(field('store_actual').value);
+    const storeTargetVal = parseReportNumber(field('store_target').value);
+    const storeForecastInput = field('store_forecast');
+    const storeForecastRateInput = field('store_forecastRate');
+    if (Number.isFinite(storeActual) && (storeForecastInput.dataset.automatic === 'true' || !storeForecastInput.value.trim())) {
+      const fallbackFactor = date ? (() => {
+        const [y, m, d] = date.split('-').map(Number);
+        return y && m && d > 1 ? new Date(Date.UTC(y, m, 0)).getUTCDate() / (d - 1) : null;
+      })() : null;
+      if (Number.isFinite(fallbackFactor)) {
+        storeForecastInput.value = formatInputNumber(roundAmount(storeActual * fallbackFactor));
+        storeForecastInput.dataset.automatic = 'true';
+      }
+    }
+    const storeForecastVal = parseReportNumber(storeForecastInput.value);
+    const storeRate = Number.isFinite(storeForecastVal) && Number.isFinite(storeTargetVal) && storeTargetVal > 0
+      ? Number(((storeForecastVal / storeTargetVal) * 100).toFixed(1))
+      : calcProjectedPercent(storeActual, storeTargetVal, 'store', date);
+    if (storeRate !== null) {
+      storeForecastRateInput.value = formatInputNumber(storeRate);
+      storeForecastRateInput.dataset.automatic = 'true';
+    }
+
+    const rtActual = parseReportNumber(field('realtime_actual').value);
+    const rtTargetVal = parseReportNumber(realtimeTarget.value);
+    const rtForecastInput = field('realtime_forecast');
+    const rtCompInput = field('realtime_completion');
+    if (Number.isFinite(rtActual) && (rtForecastInput.dataset.automatic === 'true' || !rtForecastInput.value.trim())) {
+      const rFactor = realtimeLinearFactor(field('realtimeTime')?.value);
+      if (Number.isFinite(rFactor)) {
+        rtForecastInput.value = formatInputNumber(roundAmount(rtActual * rFactor));
+        rtForecastInput.dataset.automatic = 'true';
+      }
+    }
+    const rtActualRate = calcActualPercent(rtActual, rtTargetVal);
+    if (rtActualRate !== null) {
+      rtCompInput.value = formatInputNumber(rtActualRate);
+      rtCompInput.dataset.automatic = 'true';
+    }
+  }
+
+  function recalculateDerivedFields() {
+    recalculateStoreMetrics();
+    const mode = choice.value;
+    for (const tr of tbody('people').rows) {
+      const rev = parseReportNumber(tr.querySelector('[data-key="revenue"]')?.value || '');
+      const tgt = parseReportNumber(tr.querySelector('[data-key="target"]')?.value || '');
+      const projInput = tr.querySelector('[data-key="projected"]');
+      const autoProj = calcActualPercent(rev, tgt);
+      if (projInput && autoProj !== null) projInput.value = formatInputNumber(autoProj);
+    }
+    for (const tr of tbody('monthly').rows) {
+      const act = parseReportNumber(tr.querySelector('[data-key="actual"]')?.value || '');
+      const tgt = parseReportNumber(tr.querySelector('[data-key="target"]')?.value || '');
+      const projInput = tr.querySelector('[data-key="projected"]');
+      const autoProj = calcProjectedPercent(act, tgt, 'store');
+      if (projInput && autoProj !== null) projInput.value = formatInputNumber(autoProj);
+    }
+    for (const tr of tbody('detail').rows) {
+      const act = parseReportNumber(tr.querySelector('[data-key="actual"]')?.value || '');
+      const tgt = parseReportNumber(tr.querySelector('[data-key="target"]')?.value || '');
+      const basis = tr.querySelector('[data-key="basis"]')?.value || 'monthly';
+      const compInput = tr.querySelector('[data-key="completion"]');
+      const projInput = tr.querySelector('[data-key="projected"]');
+      const autoComp = calcActualPercent(act, tgt);
+      if (compInput && autoComp !== null) compInput.value = formatInputNumber(autoComp);
+      const rowMode = basis === 'daily' || mode === 'realtime' ? 'realtime' : 'store';
+      const autoProj = calcProjectedPercent(act, tgt, rowMode);
+      if (projInput && autoProj !== null) projInput.value = formatInputNumber(autoProj);
+    }
+  }
+
   function updateType() {
     const isRealtime = choice.value === 'realtime';
     for (const section of panel.querySelectorAll('[data-template]')) section.hidden = section.dataset.template !== choice.value;
@@ -658,7 +987,7 @@
     peopleEditor.hidden = false;
     peopleEditor.querySelector(':scope > summary').textContent = isRealtime ? 'Doanh thu nhân viên trong ngày' : 'Số liệu nhân viên và nhận xét';
     for (const cell of peopleEditor.querySelectorAll('[data-col]')) {
-      cell.hidden = isRealtime && !realtimePeopleCols.has(cell.dataset.col);
+      cell.hidden = hiddenPeopleCols.has(cell.dataset.col) || (isRealtime && !realtimePeopleCols.has(cell.dataset.col));
     }
     panel.querySelector('[data-editor=categories]').hidden = !isRealtime;
     panel.querySelector('[data-editor=monthly]').hidden = isRealtime;
@@ -670,6 +999,7 @@
     panel.querySelector('[data-guest-categories]').hidden = Boolean(rosterOwner) || choice.value !== 'people';
     updateGoalFields();
     showTargetAllocation();
+    recalculateDerivedFields();
     canvas.hidden = true;
   }
   choice.addEventListener('change', updateType);
@@ -695,6 +1025,20 @@
       }
     }
   }
+  for (const input of [field('store_forecast'), field('realtime_forecast')]) {
+    if (input) input.addEventListener('input', () => { delete input.dataset.automatic; recalculateDerivedFields(); });
+  }
+  for (const name of ['store_actual', 'store_target', 'realtime_actual', 'realtime_monthlyTarget', 'realtime_target', 'realtimeTime']) {
+    const input = field(name);
+    if (input) input.addEventListener('input', () => {
+      if (name === 'store_actual' && !field('store_forecast').value.trim()) field('store_forecast').dataset.automatic = 'true';
+      if ((name === 'realtime_actual' || name === 'realtimeTime') && !field('realtime_forecast').value.trim()) field('realtime_forecast').dataset.automatic = 'true';
+      recalculateDerivedFields();
+    });
+  }
+  document.addEventListener('bi:shop-changed', () => {
+    recalculateDerivedFields();
+  });
   tbody('people').addEventListener('input', event => {
     const tr = event.target.closest('tr');
     if (event.target.dataset.key === 'revenue') delete tr.dataset.revenueFromTable;
@@ -703,9 +1047,36 @@
       const rev = parseReportNumber(tr.querySelector('[data-key="revenue"]')?.value || '');
       const tgt = parseReportNumber(tr.querySelector('[data-key="target"]')?.value || '');
       const projInput = tr.querySelector('[data-key="projected"]');
-      const autoProj = calcProjectedPercent(rev, tgt);
+      const autoProj = calcActualPercent(rev, tgt);
       if (projInput && autoProj !== null) projInput.value = formatInputNumber(autoProj);
     }
+    if (event.target.dataset.key === 'id' || event.target.dataset.key === 'name') refreshDetailFilters();
+  });
+  tbody('monthly').addEventListener('input', event => {
+    const tr = event.target.closest('tr');
+    if (event.target.dataset.key === 'actual' || event.target.dataset.key === 'target') {
+      const act = parseReportNumber(tr.querySelector('[data-key="actual"]')?.value || '');
+      const tgt = parseReportNumber(tr.querySelector('[data-key="target"]')?.value || '');
+      const projInput = tr.querySelector('[data-key="projected"]');
+      const autoProj = calcProjectedPercent(act, tgt, 'store');
+      if (projInput && autoProj !== null) projInput.value = formatInputNumber(autoProj);
+    }
+  });
+  tbody('detail').addEventListener('input', event => {
+    const tr = event.target.closest('tr');
+    if (event.target.dataset.key === 'actual' || event.target.dataset.key === 'target' || event.target.dataset.key === 'basis') {
+      const act = parseReportNumber(tr.querySelector('[data-key="actual"]')?.value || '');
+      const tgt = parseReportNumber(tr.querySelector('[data-key="target"]')?.value || '');
+      const basis = tr.querySelector('[data-key="basis"]')?.value || 'monthly';
+      const compInput = tr.querySelector('[data-key="completion"]');
+      const projInput = tr.querySelector('[data-key="projected"]');
+      const autoComp = calcActualPercent(act, tgt);
+      if (compInput && autoComp !== null) compInput.value = formatInputNumber(autoComp);
+      const rowMode = basis === 'daily' || choice.value === 'realtime' ? 'realtime' : 'store';
+      const autoProj = calcProjectedPercent(act, tgt, rowMode);
+      if (projInput && autoProj !== null) projInput.value = formatInputNumber(autoProj);
+    }
+    if (event.target.dataset.key === 'id' || event.target.dataset.key === 'name') refreshDetailFilters();
   });
   form.addEventListener('change', event => {
     if (event.target.matches('[data-key=name]') && event.target.closest('[data-rows]:not([data-rows=people])')) {
@@ -718,7 +1089,21 @@
       } else showCompetition(capture());
     }
   });
-  panel.querySelectorAll('[data-add]').forEach(button => button.onclick = () => addRow(button.dataset.add));
+  panel.querySelectorAll('[data-add]').forEach(button => button.onclick = () => {
+    const kind = button.dataset.add;
+    if (kind === 'detail') {
+      const prefill = { basis: choice.value === 'realtime' ? 'daily' : 'monthly' };
+      if (detailUserFilter.value) {
+        const match = roster.find(p => p.id.toLowerCase() === detailUserFilter.value);
+        prefill.id = match?.id || detailUserFilter.value;
+      }
+      if (detailCategoryFilter.value) {
+        const opt = detailCategoryFilter.selectedOptions[0];
+        if (opt?.value) prefill.name = opt.textContent;
+      }
+      addRow(kind, prefill);
+    } else addRow(kind);
+  });
   function capture() {
     const realtime = readTotals('realtime');
     if (realtimeTarget.dataset.automatic) realtime.target = null;
@@ -807,7 +1192,11 @@
     });
   }
   form.addEventListener('input', showTargetAllocation);
-  $('reportDateInput').addEventListener('input', showTargetAllocation);
+  $('reportDateInput').addEventListener('input', () => {
+    showTargetAllocation();
+    field('store_forecast').dataset.automatic = 'true';
+    recalculateDerivedFields();
+  });
   function restore(snapshot) {
     categoryAliases = snapshot.categoryAliases || {};
     field('peopleLayout').value = snapshot.peopleLayout === 'matrix' ? 'matrix' : 'personal';
@@ -834,6 +1223,7 @@
     if (field('showDay').checked) field('showWeek').checked = false;
     if (Object.hasOwn(titles, snapshot.chosen)) choice.value = snapshot.chosen;
     showCompetition(snapshot);
+    refreshDetailFilters();
     updateType();
   }
   function merge(result, snapshot) {
@@ -852,14 +1242,30 @@
         editable.sourceTarget = editable.target ?? null;
         delete editable.target;
         delete editable.monthlyTarget;
+        if (Number.isFinite(rosterStoreTarget)) editable.monthlyTarget = rosterStoreTarget;
         if (result.sourceTime) editable.time = result.sourceTime;
         if (!Number.isFinite(editable.loan) || editable.loan === 0) delete editable.loan;
-      } else delete editable.loan;
+      } else {
+        delete editable.loan;
+        if (Number.isFinite(rosterStoreTarget)) editable.target = rosterStoreTarget;
+      }
       Object.assign(snapshot[result.kind], editable);
+      if (result.kind === 'store') {
+        const rate = Number.isFinite(snapshot.store.forecast) && Number.isFinite(snapshot.store.target) && snapshot.store.target > 0
+          ? Number(((snapshot.store.forecast / snapshot.store.target) * 100).toFixed(1))
+          : calcProjectedPercent(snapshot.store.actual, snapshot.store.target, 'store');
+        if (rate !== null) snapshot.store.forecastRate = rate;
+      } else {
+        const alloc = targetAllocation(realtimeMonthlyTarget(snapshot), snapshot.goals, readReportDate());
+        const dayTgt = snapshot.realtime.target ?? alloc?.amount ?? snapshot.realtime.sourceTarget;
+        const rate = calcActualPercent(snapshot.realtime.actual, dayTgt);
+        if (rate !== null) snapshot.realtime.completion = rate;
+      }
       return;
     }
     if (result.kind === 'people') {
       const { byId: rosterById, byName: rosterByName } = rosterLookup();
+      const allowedScanKeys = new Set(['id', 'name', 'revenue', 'deferred', 'installmentRate']);
       for (const incoming of result.rows) {
         const tableRevenue = result.employeeRevenueColumn && Number.isFinite(incoming.revenue);
         let rosterEntry = incoming.id ? rosterById.get(incoming.id.toLowerCase()) : null;
@@ -872,12 +1278,14 @@
         const byName = snapshot.people.filter(person => normalizeName(person.name) === normalizeName(resolvedName));
         const row = (resolvedId && snapshot.people.find(person => person.id?.toLowerCase() === resolvedId.toLowerCase())) ||
           (byName.length === 1 && (!resolvedId || !byName[0].id || resolvedId.toLowerCase() === byName[0].id.toLowerCase()) ? byName[0] : null);
+        const filtered = Object.fromEntries(Object.entries(incoming).filter(([key]) =>
+          allowedScanKeys.has(key) || (key === 'target' && !Number.isFinite(rosterEntry?.target))));
         if (!row) {
-          const created = { ...incoming };
+          const created = { ...filtered };
           if (resolvedId) created.id = resolvedId;
           if (resolvedName) created.name = resolvedName;
-          if (Number.isFinite(rosterEntry?.target) && created.target == null) created.target = rosterEntry.target;
-          const autoProj = calcProjectedPercent(created.revenue, created.target);
+          if (Number.isFinite(rosterEntry?.target)) created.target = rosterEntry.target;
+          const autoProj = calcActualPercent(created.revenue, created.target);
           if (autoProj !== null) created.projected = autoProj;
           if (tableRevenue) created.revenueFromTable = true;
           snapshot.people.push(created);
@@ -885,7 +1293,7 @@
         }
         if (tableRevenue) row.revenueFromTable = true;
         if (resolvedId && !row.id) row.id = resolvedId;
-        for (const [key, value] of Object.entries(incoming)) {
+        for (const [key, value] of Object.entries(filtered)) {
           if (value == null || value === '' || (key === 'revenue' && row.revenueFromTable && !tableRevenue)) continue;
           if (key === 'name') {
             if (rosterEntry?.name) row.name = rosterEntry.name;
@@ -905,7 +1313,7 @@
           row.name = rosterEntry.name;
           if (Number.isFinite(rosterEntry.target) && row.target == null) row.target = rosterEntry.target;
         }
-        const autoProj = calcProjectedPercent(row.revenue, row.target);
+        const autoProj = calcActualPercent(row.revenue, row.target);
         if (autoProj !== null) row.projected = autoProj;
       }
     }
@@ -917,6 +1325,7 @@
     }
     if (result.detail) {
       const { categories, employees, records } = result.detail;
+      const catByKey = rosterCategoryLookup();
       for (const employee of employees.filter(person => isStaff(person.id) && /^[a-z0-9][a-z0-9_-]{2,19}$/i.test(person.id))) {
         if (!snapshot.people.some(person => person.id?.toLowerCase() === employee.id.toLowerCase())) {
           merge({ kind: 'people', rows: [{ id: employee.id, name: employee.name }] }, snapshot);
@@ -926,24 +1335,39 @@
         if (!isStaff(record.employeeId) || !/^[a-z0-9][a-z0-9_-]{2,19}$/i.test(record.employeeId)) continue;
         const category = categories.find(item => item.id === record.categoryId);
         if (!category) continue;
-        const completion = record.completion ?? (Number.isFinite(record.actual) && record.target > 0
-          ? Number((record.actual / record.target * 100).toFixed(1)) : null);
-        const row = { id: record.employeeId, name: labelOf(category.label), basis: result.kind === 'categories' ? 'daily' : 'monthly',
-          target: record.target, actual: record.actual, projected: record.projected, completion };
-        const previous = snapshot.detail.find(item => item.id === row.id && item.basis === row.basis && normalizeName(item.name) === normalizeName(row.name));
-        if (previous) {
-          Object.assign(previous, Object.fromEntries(Object.entries(row).filter(([, value]) => value != null)));
-          if (previous.completion == null && Number.isFinite(previous.actual) && previous.target > 0) {
-            previous.completion = Number((previous.actual / previous.target * 100).toFixed(1));
-          }
-        } else snapshot.detail.push(row);
+        const resolvedLabel = labelOf(category.label);
+        const rosterCat = catByKey.get(normalizeName(resolvedLabel));
+        const basis = result.kind === 'categories' ? 'daily' : 'monthly';
+        const rowMode = basis === 'daily' || (snapshot.chosen || choice.value) === 'realtime' ? 'realtime' : 'store';
+        const previous = snapshot.detail.find(item => item.id?.toLowerCase() === record.employeeId.toLowerCase() && item.basis === basis && normalizeName(item.name) === normalizeName(resolvedLabel));
+        const target = Number.isFinite(rosterCat?.personalTarget)
+          ? (previous?.target ?? rosterCat.personalTarget)
+          : (previous?.target ?? record.target ?? null);
+        const actual = record.actual ?? previous?.actual ?? null;
+        const ctx = { storeActual: snapshot.store?.actual, storeForecast: snapshot.store?.forecast, rtActual: snapshot.realtime?.actual, rtForecast: snapshot.realtime?.forecast };
+        const completion = calcActualPercent(actual, target);
+        const projected = calcProjectedPercent(actual, target, rowMode, readReportDate(), snapshot.realtime?.time, ctx);
+        const row = { id: record.employeeId, name: resolvedLabel, basis, target, actual, completion, projected };
+        if (previous) Object.assign(previous, Object.fromEntries(Object.entries(row).filter(([, value]) => value != null)));
+        else snapshot.detail.push(row);
       }
       if (result.kind === 'detail') for (const category of categories) {
-        const total = { name: labelOf(category.label), target: category.shopTarget ?? (category.shopTop == null ? category.target : null),
-          actual: category.shopActual, projected: category.shopProjected,
-          unit: category.unit === 'quantity' ? 'SL' : category.unit === 'revenue' ? 'triệu' : undefined };
+        const resolvedLabel = labelOf(category.label);
+        const rosterCat = catByKey.get(normalizeName(resolvedLabel));
         snapshot.monthlyCategories ||= [];
-        const index = snapshot.monthlyCategories.findIndex(row => normalizeName(row.name) === normalizeName(total.name));
+        const index = snapshot.monthlyCategories.findIndex(row => normalizeName(row.name) === normalizeName(resolvedLabel));
+        const previous = index >= 0 ? snapshot.monthlyCategories[index] : null;
+        const scannedTarget = category.shopTarget ?? (category.shopTop == null ? category.target : null);
+        const target = Number.isFinite(rosterCat?.shopTarget)
+          ? (previous?.target ?? rosterCat.shopTarget)
+          : (previous?.target ?? scannedTarget ?? null);
+        const actual = category.shopActual ?? previous?.actual ?? null;
+        const ctx = { storeActual: snapshot.store?.actual, storeForecast: snapshot.store?.forecast };
+        const projected = calcProjectedPercent(actual, target, 'store', readReportDate(), undefined, ctx);
+        const total = {
+          name: resolvedLabel, target, actual, projected,
+          unit: category.unit === 'quantity' ? 'SL' : category.unit === 'revenue' ? 'triệu' : undefined,
+        };
         if (index < 0) snapshot.monthlyCategories.push(total);
         else Object.assign(snapshot.monthlyCategories[index], Object.fromEntries(Object.entries(total).filter(([, value]) => value != null)));
       }
@@ -1048,8 +1472,13 @@
         warning = 'Chưa đủ số liệu cột DT Trả góp QĐ để cập nhật DT QĐ khoản vay.';
       }
     }
-    applyRosterToPeople(current, { overwriteTarget: false, includeMissing: false });
+    applyRosterToData(current, { overwriteTarget: false, includeMissing: false });
     restore(current);
+    if (!Number.isFinite(current.store?.forecast)) field('store_forecast').dataset.automatic = 'true';
+    else delete field('store_forecast').dataset.automatic;
+    if (!Number.isFinite(current.realtime?.forecast)) field('realtime_forecast').dataset.automatic = 'true';
+    else delete field('realtime_forecast').dataset.automatic;
+    recalculateDerivedFields();
     for (const input of autoLoanTargets) {
       if (input) input.dataset.automatic = 'true';
     }
@@ -1076,7 +1505,7 @@
       for (const [index, file] of batch.entries()) {
         setStatus(`Đang đọc ảnh ${index + 1}/${batch.length}…`);
         try {
-          const settings = BIOcrReview.settings();
+          const settings = { ...BIOcrReview.settings(), actualOnly: true, hasStoreTarget: Number.isFinite(rosterStoreTarget) };
           const result = globalThis.BIWeb ? await BIWeb.scanOverview(file, settings)
             : await (await postReport('/api/scan-revenue', { mode: 'overview', image: await fileToDataUrl(file), settings })).json();
           staged.push({ file, result, index: index + 1 });
@@ -1099,7 +1528,13 @@
         if (results.length) document.dispatchEvent(new Event('bi:scan-complete'));
       }, capture().people, { selected: batch.length, read });
       reviewLastScan.hidden = staged.length === 0;
-      const conflicting = imported.batch.reduce((count, item) => count + item.cells.filter(cell => cell.conflict).length, 0);
+      const ignoredConflictKeys = new Set(['completion', 'projected', 'shopProjected', 'bill', 'attachment']);
+      if (Number.isFinite(rosterStoreTarget) || rosterCategories.some(c => Number.isFinite(c.shopTarget) || Number.isFinite(c.personalTarget))) {
+        ignoredConflictKeys.add('target');
+        ignoredConflictKeys.add('shopTarget');
+      }
+      const conflicting = imported.batch.reduce((count, item) =>
+        count + item.cells.filter(cell => cell.conflict && !ignoredConflictKeys.has(cell.key)).length, 0);
       const issues = [...failures, ...warnings, ...(loanWarning ? [loanWarning] : [])];
       if (conflicting) issues.push(`${conflicting} ô mâu thuẫn cần sửa trong bảng`);
       setStatus(`Đã đọc ${read}/${batch.length} ảnh.${imported.results.length ? ' Đã điền số liệu vào bảng.' : ''}${issues.length ? ' ' + issues.join(' · ') : ''}`, Boolean(issues.length));
@@ -1124,8 +1559,8 @@
     const values = row => [row?.target, row?.actual, pct(row?.projected)];
     const nameOf = person => [person.id, person.name].filter(Boolean).join(' - ');
     const cards = people.map(person => ({ blocks: [
-      section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% dự kiến', 'DT trả chậm', '% trả chậm', 'Lượt bill', '% bán kèm'],
-        [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate), person.bill, pct(person.attachment)]], [2, 4, 6]),
+      section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', '% trả chậm'],
+        [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate)]], [2, 4]),
       ...(labels.length ? [section('Thi đua ngành hàng', ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
         labels.map(label => [label, ...values(person.id ? details.get(`${person.id}:${normalizeName(label)}`) : null)]), [3])] : []),
       ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
@@ -1161,19 +1596,36 @@
       const resolveRoster = name => matchCategoryName(name, rosterNames);
       snapshot.manualCategoryNames = rosterCategories.filter(item => !hidden.has(normalizeName(item.name))).map(item => item.name);
       const existing = new Map(snapshot.people.map(person => [person.id.toLowerCase(), person]));
+      const catByKey = rosterCategoryLookup();
+      const ctx = { storeActual: snapshot.store?.actual, storeForecast: snapshot.store?.forecast, rtActual: snapshot.realtime?.actual, rtForecast: snapshot.realtime?.forecast };
       snapshot.people = roster.map(person => {
         const scanned = existing.get(person.id.toLowerCase());
         const target = scanned?.target ?? person.target ?? null;
         const revenue = scanned?.revenue ?? null;
-        const projected = calcProjectedPercent(revenue, target) ?? scanned?.projected ?? null;
+        const projected = calcActualPercent(revenue, target) ?? scanned?.projected ?? null;
         return { ...scanned, id: person.id, name: person.name, target, projected };
       });
       snapshot.detail = snapshot.detail
-        .map(row => ({ ...row, name: resolveRoster(row.name) }))
+        .map(row => {
+          const resolvedName = resolveRoster(row.name);
+          const cat = catByKey.get(normalizeName(resolvedName));
+          const target = row.target ?? cat?.personalTarget ?? null;
+          const completion = calcActualPercent(row.actual, target) ?? row.completion ?? null;
+          const rowMode = row.basis === 'daily' || snapshot.chosen === 'realtime' ? 'realtime' : 'store';
+          const projected = calcProjectedPercent(row.actual, target, rowMode, date, snapshot.realtime?.time, ctx) ?? row.projected ?? null;
+          return { ...row, name: resolvedName, target, completion, projected };
+        })
         .filter(row => allowedIds.has(row.id.toLowerCase()) && permitted.has(normalizeName(row.name)));
       for (const list of ['categories','monthlyCategories']) {
         snapshot[list] = snapshot[list]
-          .map(row => ({ ...row, name: resolveRoster(row.name) }))
+          .map(row => {
+            const resolvedName = resolveRoster(row.name);
+            const cat = catByKey.get(normalizeName(resolvedName));
+            if (list !== 'monthlyCategories') return { ...row, name: resolvedName };
+            const target = row.target ?? cat?.shopTarget ?? null;
+            const projected = calcProjectedPercent(row.actual, target, 'store', date, undefined, ctx) ?? row.projected ?? null;
+            return { ...row, name: resolvedName, target, projected };
+          })
           .filter(row => permitted.has(normalizeName(row.name)));
       }
     }
@@ -1187,12 +1639,15 @@
       const totals = snapshot.realtime;
       const target = roundAmount(totals.target ?? allocation?.amount ?? totals.sourceTarget);
       const revenue = totals.actual;
+      const rFactor = realtimeLinearFactor(totals.time);
+      const forecast = totals.forecast ?? (Number.isFinite(revenue) && Number.isFinite(rFactor) ? roundAmount(revenue * rFactor) : null);
+      const dayRate = divide(revenue, target) ?? (target == null ? pct(totals.completion) : null);
       const time = totals.time?.replace(/^(\d{2}):(\d{2})$/, "$1h$2'");
       const daily = snapshot.detail.filter(row => row.basis === 'daily' && isStaff(row.id));
       const blocks = [
-        section('Doanh thu realtime', [time ? `Doanh thu tại ${time}` : 'Doanh thu realtime', 'Target ngày', '% HT target ngày', 'Doanh thu dự kiến', 'DT QĐ khoản vay', 'SSG hôm nay', 'Tỷ trọng trả chậm'],
-          [[roundAmount(revenue), roundAmount(target), divide(revenue, target) ?? (target == null ? pct(totals.completion) : null),
-            totals.forecast, roundAmount(totals.loan), pct(totals.ssg), pct(totals.installment)]], [2, 5, 6]),
+        section('Doanh thu realtime', [time ? `Doanh thu tại ${time}` : 'Doanh thu realtime', 'Target ngày', '% HT Target ngày', 'Doanh thu dự kiến', 'DT QĐ khoản vay', 'SSG hôm nay', 'Tỷ trọng trả chậm'],
+          [[roundAmount(revenue), roundAmount(target), dayRate,
+            forecast, roundAmount(totals.loan), pct(totals.ssg), pct(totals.installment)]], [2, 5, 6]),
         section('Doanh thu nhân viên trong ngày', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'DT Trả góp QĐ', 'Tỉ trọng trả góp'],
           people.map((person, index) => [index + 1, person.id, person.name, person.revenue, person.deferred, pct(person.installmentRate)]), [5]),
         section('Doanh thu ngành hàng realtime', ['Ngành hàng', 'Đơn vị', 'Target ngày', 'Thực hiện', '% HT ngày'],
@@ -1206,10 +1661,15 @@
     }
     const v = snapshot.store;
     const goal = snapshot.goals;
+    const storeTarget = v.target ?? rosterStoreTarget;
+    const mFactor = monthlyProjectionFactor(date);
+    const storeForecast = v.forecast ?? (Number.isFinite(v.actual) && Number.isFinite(mFactor) ? roundAmount(v.actual * mFactor) : null);
+    const storeForecastRate = divide(storeForecast, storeTarget) ?? pct(v.forecastRate);
     const monthlyCategories = [...snapshot.monthlyCategories].sort(byShopCompletion);
     const trackedCategories = new Set((rosterCategories.length ? rosterCategories.map(item => item.name) : categoryNames(snapshot)).map(normalizeName));
     const achievedByEmployee = new Map();
-    for (const row of allCompetitionRows) {
+    const competitionRows = rosterEnabled ? snapshot.detail : allCompetitionRows;
+    for (const row of competitionRows) {
       const key = normalizeName(row.name);
       if (!row.id || row.basis !== 'monthly' || !trackedCategories.has(key) || rank(row.projected) < 100) continue;
       const id = row.id.toLowerCase();
@@ -1218,7 +1678,7 @@
     }
     const blocks = [
       section('Doanh thu lũy kế', ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'],
-        [[v.actual, v.loan, v.target, v.forecast, pct(v.forecastRate)]], [4]),
+        [[v.actual, v.loan, storeTarget, storeForecast, storeForecastRate]], [4]),
       section('Hiệu quả kinh doanh', ['SSG lũy kế', 'Tỷ trọng trả chậm'], [[pct(v.ssg), pct(v.installment)]], [0, 1]),
       section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH'],
         people.map((person, index) => {
@@ -1329,7 +1789,7 @@
     context.strokeStyle = '#6b8bb0';
     context.lineWidth = 1;
     context.stroke();
-    text(realtime ? '% hoàn thành Target ngày' : '% hoàn thành dự kiến', progress + 22, top + 64, 16, ink);
+    text(realtime ? '% HT Target ngày' : '% hoàn thành dự kiến', progress + 22, top + 64, 16, ink);
     const progressColor = !Number.isFinite(rate) ? ink : rate >= 1 ? '#81f1c1' : '#ffb9bf';
     text(percent(rate), progress + 22, top + 91, 46, progressColor, 700, 236);
     roundPath(progress + 22, top + 157, 237, 7, 3.5);
@@ -1427,7 +1887,7 @@
       rows.forEach((row, index) => {
         const header = showHeaders && index === 0;
         const projected = col => !header && Number.isFinite(row[col]) &&
-          ['% dự kiến','% HT target ngày','% HT ngày'].includes(block.headers[col]);
+          ['% dự kiến','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(block.headers[col]);
         const competitionRatio = col => {
           if (header || block.headers[col] !== 'Thi đua NH' || typeof row[col] !== 'string') return null;
           const match = row[col].match(/^(\d+)\s*\/\s*(\d+)$/);
@@ -1453,7 +1913,7 @@
           if (matrix && col === 1) paint('#d4ecaa', starts[col], y, widths[col], height);
           if (matrix || personal && col > 0) paint(matrix ? '#a8b6c8' : '#d1deec', starts[col], y, 1, height);
           cell.forEach((line, i) => write(line, starts[col] + 10, y + 5 + i * 20, color, header ? 14 : 15, header || highlight));
-          if (isProjected && (personal || block.headers[col] === '% HT target ngày')) {
+          if (isProjected && (personal || ['% HT target ngày', '% HT Target ngày'].includes(block.headers[col]))) {
             const bar = widths[col] - 20;
             paint('#d7e1ee', starts[col] + 10, y + height - 6, bar, 4);
             paint(color, starts[col] + 10, y + height - 6, bar * Math.min(1, Math.max(0, row[col])), 4);

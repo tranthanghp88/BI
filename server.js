@@ -197,7 +197,12 @@ async function recognizeRevenue(image, mode, options) {
   const bytes = Buffer.from(image.split(',').pop(), 'base64');
   if (bytes.length > 12 * 1024 * 1024) throw new Error('Ảnh doanh thu vượt quá 12 MB.');
   const thresholds = safeThresholds(options?.settings);
-  const cacheKey = mode === 'overview' ? createHash('sha256').update('v2').update(bytes).update(JSON.stringify(thresholds)).digest('hex') : null;
+  const pipelineSettings = {
+    ...thresholds,
+    actualOnly: Boolean(options?.settings?.actualOnly),
+    hasStoreTarget: Boolean(options?.settings?.hasStoreTarget),
+  };
+  const cacheKey = mode === 'overview' ? createHash('sha256').update('v3').update(bytes).update(JSON.stringify(pipelineSettings)).digest('hex') : null;
   if (cacheKey && overviewCache.has(cacheKey)) return overviewCache.get(cacheKey);
   await waitForDependencies();
   const sharp = require('sharp');
@@ -238,7 +243,7 @@ async function recognizeRevenue(image, mode, options) {
       },
     };
     if (mode === 'overview') {
-      const result = await runOverviewPipeline(ocr, input, thresholds);
+      const result = await runOverviewPipeline(ocr, input, pipelineSettings);
       if (overviewCache.size >= 34) overviewCache.delete(overviewCache.keys().next().value);
       overviewCache.set(cacheKey, result);
       return result;

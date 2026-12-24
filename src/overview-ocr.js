@@ -472,7 +472,7 @@ async function verifyRevenueAmounts(ocr, values, lines, width, height, crop) {
   return unresolved;
 }
 
-async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal, preprocess, prepareFull, onSource }) {
+async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, inspectDecimal, preprocess, prepareFull, onSource, actualOnly = false }) {
   const numOcr = ocr.eng || ocr;
   const full = prepareFull ? await prepareFull() : { image, scale: 1 };
   const result = await ocr.recognize(full.image, {}, { tsv: true, text: true });
@@ -498,6 +498,7 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       delete employee.voteCount;
     }
     const needed = repairs.filter(({ destination, field, raw, quantity }) => {
+      if (actualOnly && field !== 'actual' && field !== 'shopActual') return false;
       if (quantity && raw) return false;
       // A blank target with a blank forecast can be intentional, but a weak read of
       // either field is still worth checking in the column pass below.
@@ -576,6 +577,32 @@ async function readOverviewImage(ocr, { image, width, height, crop, refineCrop, 
       else destination[field] = null;
     }
     const categories = new Map(detail.categories.map(category => [category.id, category]));
+    if (actualOnly) {
+      for (const category of detail.categories) {
+        delete category.target;
+        delete category.projected;
+        delete category.shopTarget;
+        delete category.shopProjected;
+        if (category.ocrEvidence) {
+          delete category.ocrEvidence.target;
+          delete category.ocrEvidence.projected;
+          delete category.ocrEvidence.shopTarget;
+          delete category.ocrEvidence.shopProjected;
+        }
+      }
+      for (const record of detail.records) {
+        delete record.target;
+        delete record.completion;
+        delete record.projected;
+        if (record.ocrEvidence) {
+          delete record.ocrEvidence.target;
+          delete record.ocrEvidence.completion;
+          delete record.ocrEvidence.projected;
+        }
+        record.issues = [];
+      }
+      return { kind: 'detail', layout: 'exported-cumulative', detail, warning: '' };
+    }
     for (const record of detail.records) {
       if (crop && record.completion == null && Number.isFinite(record.actual) && record.target > 0) {
         const expected = record.actual / record.target * 100;

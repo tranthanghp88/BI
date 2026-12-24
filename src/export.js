@@ -217,7 +217,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           const numeric = typeof cell.value === 'number';
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.00%'
             : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
-          const projected = !header && numeric && ['% dự kiến','% HT target ngày','% HT ngày'].includes(label);
+          const projected = !header && numeric && ['% dự kiến','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(label);
           const ratioMatch = !header && label === 'Thi đua NH' && typeof value === 'string' ? value.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
           const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;
           const primary = highlight && !header && (offset === 0 || offset === (revenueSummary === 'realtime' ? 2 : 4));
@@ -245,7 +245,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         cards.slice(i, i + 3).forEach(({ blocks }, col) => {
           let next = top;
           for (const [index, block] of blocks.entries()) {
-            const spans = block.headers.length === 4 ? [3, 1, 1, 2] : block.headers.length === 1 ? [7] : undefined;
+            const spans = block.headers.length === 5 ? [2, 2, 1, 1, 1] : block.headers.length === 4 ? [3, 1, 1, 2] : block.headers.length === 1 ? [7] : undefined;
             next = writeBlock(block, next, 1 + col * 8, spans, { first: index === 0, last: index === blocks.length - 1 });
           }
           bottom = Math.max(bottom, next);

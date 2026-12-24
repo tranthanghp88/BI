@@ -277,3 +277,37 @@ test('accepts dot as decimal separator and auto-groups thousands in numeric inpu
   ctx.groupNumberInput(pasted, { inputType: 'insertFromPaste', data: '92.8' });
   assert.equal(pasted.value, '92,8');
 });
+
+test('actualOnly mode scans only actual/shopActual and skips target/completion/projected audit', async () => {
+  const { runOverviewPipeline } = require('../src/ocr-pipeline');
+  const tsv = [
+    'level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext',
+    '5\t1\t1\t1\t1\t1\t20\t20\t120\t20\t96\tBC',
+    '5\t1\t1\t1\t1\t2\t150\t20\t120\t20\t96\tThi',
+    '5\t1\t1\t1\t1\t3\t280\t20\t120\t20\t96\tđua',
+    '5\t1\t1\t1\t2\t1\t350\t90\t90\t20\t96\tTHỰC',
+    '5\t1\t1\t1\t2\t2\t445\t90\t70\t20\t96\tHIỆN',
+    '5\t1\t1\t1\t3\t1\t500\t90\t80\t20\t96\tTARGET',
+    '5\t1\t1\t1\t4\t1\t650\t90\t160\t20\t96\tDỰ',
+    '5\t1\t1\t1\t4\t2\t820\t90\t80\t20\t96\tKIẾN',
+    '5\t1\t1\t1\t5\t1\t30\t160\t180\t20\t96\tT12 - Điện tử',
+    '5\t1\t1\t1\t6\t1\t40\t210\t220\t20\t96\tĐMM_HPH_NDS - 1596',
+    '5\t1\t1\t1\t7\t1\t380\t210\t55\t20\t96\t210.81',
+    '5\t1\t1\t1\t8\t1\t500\t210\t55\t20\t96\t999.99',
+    '5\t1\t1\t1\t9\t1\t820\t210\t50\t20\t96\t99.1%',
+    '5\t1\t1\t1\t10\t1\t50\t260\t210\t20\t96\t62051 - Trần Đại Phước',
+    '5\t1\t1\t1\t11\t1\t380\t260\t55\t20\t96\t116.38',
+    '5\t1\t1\t1\t12\t1\t500\t260\t55\t20\t96\t999.99',
+    '5\t1\t1\t1\t13\t1\t680\t250\t50\t16\t96\t193.5%',
+    '5\t1\t1\t1\t14\t1\t820\t260\t50\t20\t96\t328.2%',
+  ].join('\n');
+  const ocr = { recognize: async () => ({ data: { tsv, text: 'BC Thi đua\nTHỰC HIỆN TARGET DỰ KIẾN' } }) };
+  const result = await runOverviewPipeline(ocr, { image: Buffer.alloc(1), width: 1000, height: 1000 }, { actualOnly: true });
+  const keys = new Set(result.review.cells.map(c => c.key));
+  assert.deepEqual([...keys].sort(), ['actual', 'id', 'label', 'name', 'shopActual']);
+  assert.equal(result.detail.records[0].actual, 116.38);
+  assert.equal(result.detail.records[0].target, undefined);
+  assert.equal(result.detail.records[0].completion, undefined);
+  assert.equal(result.detail.records[0].projected, undefined);
+  assert.equal(result.warning, '');
+});

@@ -15,14 +15,17 @@ function region(left, top, right, bottom, width, height) {
   return w > 0 && h > 0 ? { left:x, top:y, width:w, height:h } : null;
 }
 
-function audit(result, lines, width, height, thresholds) {
+function audit(result, lines, width, height, thresholds, { actualOnly = false, hasStoreTarget = false } = {}) {
   const cells = [];
   const leftLabel = row => row.name || row.label || row.id || '';
   const format = result.kind === 'categories' ? 'daily' : result.layout === 'exported-cumulative' ? 'exported' : 'mobile';
   const roster = new Map();
   function add(row, path, keys, label, sourceTop, lanes) {
     // The realtime card shows a rounded revenue and may use the loan amount in its completion percentage.
-    const errors = validateRow(result.kind === 'realtime' && path[0] === 'values' ? { ...row, completion: undefined } : row);
+    const rowForValidation = actualOnly && (path[0] === 'detail' || path[0] === 'values')
+      ? Object.fromEntries(keys.map(k => [k, row[k]]))
+      : (result.kind === 'realtime' && path[0] === 'values' ? { ...row, completion: undefined } : row);
+    const errors = validateRow(rowForValidation);
     for (const key of keys) {
       const value = row[key] ?? null, type = fieldType(key);
       const band = lanes?.[key.replace(/^shop(A|T|P)/, (_, c) => c.toLowerCase())];
@@ -66,11 +69,19 @@ function audit(result, lines, width, height, thresholds) {
       cells.push(cell);
     }
   }
-  if (result.kind === 'people') result.rows.forEach((row, i) => {
-    add(row, ['rows', i], Object.keys(row).filter(key => fields[key] && (key !== 'id' || row.id)), leftLabel(row));
-  });
+  if (result.kind === 'people') {
+    const peopleAllowed = new Set(['id', 'name', 'revenue', 'deferred', 'installmentRate']);
+    result.rows.forEach((row, i) => {
+      add(row, ['rows', i], Object.keys(row).filter(key => fields[key] && (key !== 'id' || row.id) && (!actualOnly || peopleAllowed.has(key))), leftLabel(row));
+    });
+  }
   if (result.kind === 'store' || result.kind === 'realtime') {
-    const keys = Object.keys(result.values).filter(key => fields[key]);
+    const skipped = actualOnly
+      ? new Set(result.kind === 'store'
+        ? ['growth3m', 'conversion', 'profit', 'ebill', ...(hasStoreTarget ? ['target', 'forecastRate'] : [])]
+        : ['growth3m', 'completion', ...(hasStoreTarget ? ['target'] : [])])
+      : null;
+    const keys = Object.keys(result.values).filter(key => fields[key] && (!skipped || !skipped.has(key)));
     add(result.values, ['values'], keys, result.kind === 'store' ? 'Siêu thị lũy kế' : 'Siêu thị realtime');
   }
   if (result.kind === 'categories') result.rows.forEach((row, i) =>
@@ -105,7 +116,10 @@ function audit(result, lines, width, height, thresholds) {
       const duplicate = seenRows.has(id);
       seenRows.add(id);
       const start = cells.length;
-      add(record, ['detail','records', i], ['actual','target', ...(format === 'daily' ? [] : ['projected']), ...(record.completion != null ? ['completion'] : [])],
+      const recordKeys = actualOnly
+        ? ['actual']
+        : ['actual','target', ...(format === 'daily' ? [] : ['projected']), ...(record.completion != null ? ['completion'] : [])];
+      add(record, ['detail','records', i], recordKeys,
         [record.employeeId, names.get(record.employeeId), categories.get(record.categoryId)].filter(Boolean).join(' · '), record.sourceTop, lane[format]);
       if (duplicate) for (const cell of cells.slice(start)) {
         cell.conflict = true;
@@ -115,9 +129,9 @@ function audit(result, lines, width, height, thresholds) {
     });
     if (result.kind === 'detail') detail.categories.forEach((category, i) => {
       add(category, ['detail','categories', i], ['label'], leftLabel(category));
-      if (category.shopTop != null) add(category, ['detail','categories', i], ['shopActual','shopTarget','shopProjected'],
+      if (category.shopTop != null) add(category, ['detail','categories', i], actualOnly ? ['shopActual'] : ['shopActual','shopTarget','shopProjected'],
         'Siêu thị · ' + category.label, category.shopTop, lane[format]);
-      else if (Number.isFinite(category.target)) add(category, ['detail','categories', i], ['target'],
+      else if (!actualOnly && Number.isFinite(category.target)) add(category, ['detail','categories', i], ['target'],
         category.label, category.sourceTop, lane[format]);
     });
     if (result.kind === 'detail') for (const category of detail.categories) {
@@ -161,8 +175,10 @@ async function runOverviewPipeline(ocr, input, settings) {
   let lines;
   const started = Date.now();
   const thresholds = safeThresholds(settings);
-  const result = await readOverviewImage(ocr, { ...input, onSource: value => { lines = value; } });
-  const cells = audit(result, lines, input.width, input.height, thresholds);
+  const actualOnly = Boolean(settings?.actualOnly);
+  const hasStoreTarget = Boolean(settings?.hasStoreTarget);
+  const result = await readOverviewImage(ocr, { ...input, actualOnly, onSource: value => { lines = value; } });
+  const cells = audit(result, lines, input.width, input.height, thresholds, { actualOnly, hasStoreTarget });
   const candidates = cells.filter(cell => cell.box && ['number','percent'].includes(cell.type) &&
     (cell.value === null || cell.error || (cell.confidence !== null && cell.confidence < thresholds.retry)));
   const exported = result.layout === 'exported-cumulative';
@@ -210,7 +226,7 @@ async function runOverviewPipeline(ocr, input, settings) {
       cell.status = cell.value === null ? 'error' : 'review';
     }
   }
-  if (repairedRecords.size) {
+  if (repairedRecords.size && !actualOnly) {
     const byId = new Map(result.detail.categories.map(category => [category.id, category]));
     for (const index of repairedRecords) {
       const row = result.detail.records[index];

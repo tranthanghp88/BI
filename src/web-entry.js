@@ -263,8 +263,13 @@ const excelMime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.s
 globalThis.BIWeb = {
   scanOverview(file, settings) { return enqueueScan(async () => {
     if (file.size > 12 * 1024 * 1024) throw new Error('Ảnh vượt quá 12 MB.');
+    const pipelineSettings = {
+      ...safeThresholds(settings),
+      actualOnly: Boolean(settings?.actualOnly),
+      hasStoreTarget: Boolean(settings?.hasStoreTarget),
+    };
     const hash = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
-    const key = 'v2:' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') + JSON.stringify(safeThresholds(settings));
+    const key = 'v3:' + Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('') + JSON.stringify(pipelineSettings);
     const cached = imageCache.get(key);
     if (cached) return structuredClone(cached);
     const bitmap = await createImageBitmap(file);
@@ -272,7 +277,7 @@ globalThis.BIWeb = {
       const prepared = prepareCleanCanvas(bitmap);
       const ocr = await getOcrEngines();
       await ocr.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
-      const result = await runOverviewPipeline(ocr, overviewInput(prepared, file), settings);
+      const result = await runOverviewPipeline(ocr, overviewInput(prepared, file), pipelineSettings);
       if (imageCache.size >= 34) imageCache.delete(imageCache.keys().next().value);
       imageCache.set(key, result);
       return structuredClone(result);
