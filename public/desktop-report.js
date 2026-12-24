@@ -114,10 +114,22 @@
             <div class="roster-person-head"><span>Mã NV (User)</span><span>Họ tên</span><span>Target cá nhân</span><span></span><span></span></div>
             <div data-roster-people></div>
           </details>
-          <details class="roster-subpanel">
-            <summary>Danh sách NH</summary>
-            <div class="roster-category-head"><span>Tên ngành hàng</span><span>Target siêu thị</span><span>Target cá nhân</span><span></span><span></span></div>
-            <div data-roster-categories></div>
+          <details class="roster-subpanel" data-roster-matrix-panel>
+            <summary>Danh sách NH &amp; Phân bổ Target theo NV</summary>
+            <div class="roster-matrix-bar">
+              <span class="roster-matrix-hint">Nhập Target ST và Target từng NV · Bấm Chia đều để tự chia đều Target ST cho tất cả NV · Hỗ trợ dán từ Excel (Ctrl+V).</span>
+              <div class="roster-matrix-tools">
+                <button type="button" class="button secondary roster-mini-btn" data-matrix-add-cat>+ Thêm NH</button>
+                <button type="button" class="button secondary roster-mini-btn" data-matrix-divide-all>Chia đều tất cả theo Target ST</button>
+                <button type="button" class="button secondary roster-mini-btn" data-matrix-clear-overrides>Xóa target NV</button>
+              </div>
+            </div>
+            <div class="roster-matrix-scroll">
+              <table class="roster-matrix-table">
+                <thead data-roster-matrix-head></thead>
+                <tbody data-roster-categories></tbody>
+              </table>
+            </div>
           </details>
           <div class="roster-actions">
             <button type="button" class="button secondary" data-save-roster>Lưu danh sách</button>
@@ -260,20 +272,72 @@
   const rosterExpectedPercentInput = field('rosterExpectedPercent');
   const rosterDefaultTarget = field('rosterDefaultTarget');
   const rosterPeopleList = panel.querySelector('[data-roster-people]');
+  const rosterMatrixHead = panel.querySelector('[data-roster-matrix-head]');
   const rosterCategoryList = panel.querySelector('[data-roster-categories]');
-  function addRosterPerson(item = {}, after, { defaultTarget = null } = {}) {
+  const rosterMatrixAddBtn = panel.querySelector('[data-matrix-add-cat]');
+  const rosterMatrixDivideAllBtn = panel.querySelector('[data-matrix-divide-all]');
+  const rosterMatrixClearBtn = panel.querySelector('[data-matrix-clear-overrides]');
+  function draftRosterPeople() {
+    const people = [];
+    const seen = new Set();
+    for (const row of rosterPeopleList.children) {
+      const id = row.querySelector('[data-roster-id]')?.value.trim() || '';
+      const name = row.querySelector('[data-roster-name]')?.value.trim() || '';
+      if (!id) continue;
+      const key = id.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      people.push({ id, name, key });
+    }
+    const lastWordCounts = new Map();
+    for (const p of people) {
+      const parts = p.name.split(/\s+/).filter(Boolean);
+      const last = parts.at(-1)?.toLowerCase() || '';
+      if (last) lastWordCounts.set(last, (lastWordCounts.get(last) || 0) + 1);
+    }
+    return people.map(p => {
+      const parts = p.name.split(/\s+/).filter(Boolean);
+      const last = parts.at(-1) || '';
+      const short = !parts.length ? p.id : (lastWordCounts.get(last.toLowerCase()) > 1 && parts.length >= 2 ? parts.slice(-2).join(' ') : last);
+      return { ...p, short };
+    });
+  }
+  function lookupByPerson(byPerson, personId) {
+    if (!byPerson || !personId) return null;
+    const targetKey = String(personId).trim().toLowerCase();
+    for (const [key, val] of Object.entries(byPerson)) {
+      if (key.trim().toLowerCase() === targetKey) return val;
+    }
+    return null;
+  }
+  function resolveCategoryPersonalTarget(cat, personId) {
+    if (!cat) return null;
+    const specific = lookupByPerson(cat.byPerson, personId);
+    if (Number.isFinite(specific) && specific >= 0) return specific;
+    return Number.isFinite(cat.personalTarget) && cat.personalTarget >= 0 ? cat.personalTarget : null;
+  }
+  function addRosterPerson(item = {}, after, { defaultTarget = null, syncMatrix = true } = {}) {
     const row = document.createElement('div');
     row.className = 'roster-person-row';
     const id = document.createElement('input');
     id.dataset.rosterId = '';
     id.value = item.id || '';
+    id.dataset.prevId = (item.id || '').trim();
     id.placeholder = 'Mã NV (62117)';
     id.setAttribute('aria-label', 'Mã NV nhập tay');
+    id.addEventListener('change', () => {
+      const prev = (id.dataset.prevId || '').trim();
+      const next = id.value.trim();
+      if (prev && next && prev.toLowerCase() !== next.toLowerCase()) migrateMatrixPersonId(prev, next);
+      id.dataset.prevId = next;
+      rebuildMatrixColumns();
+    });
     const name = document.createElement('input');
     name.dataset.rosterName = '';
     name.value = item.name || '';
     name.placeholder = 'Họ tên nhân viên';
     name.setAttribute('aria-label', 'Họ tên nhân viên nhập tay');
+    name.addEventListener('change', () => rebuildMatrixColumns());
     const target = document.createElement('input');
     target.dataset.rosterTarget = '';
     target.dataset.numeric = 'decimal';
@@ -300,7 +364,8 @@
     remove.onclick = () => {
       rosterEdited = true;
       row.remove();
-      if (!rosterPeopleList.children.length) addRosterPerson().focus();
+      if (!rosterPeopleList.children.length) addRosterPerson({}, null, { syncMatrix: false }).focus();
+      rebuildMatrixColumns();
     };
     const add = document.createElement('button');
     add.type = 'button';
@@ -309,11 +374,13 @@
     add.setAttribute('aria-label', 'Thêm nhân viên');
     add.onclick = () => {
       rosterEdited = true;
-      addRosterPerson({}, row).focus();
+      addRosterPerson({}, row, { syncMatrix: false }).focus();
+      rebuildMatrixColumns();
     };
     row.append(id, name, target, add, remove);
     if (after) after.after(row);
     else rosterPeopleList.append(row);
+    if (syncMatrix) rebuildMatrixColumns();
     return id;
   }
   rosterDefaultTarget.addEventListener('input', () => {
@@ -331,52 +398,297 @@
       recalculateDerivedFields();
     }
   });
-  function addRosterCategory(item = {}, after) {
-    const row = document.createElement('div');
-    row.className = 'roster-category-row';
+  function renderMatrixHeader(people = draftRosterPeople()) {
+    const tr = document.createElement('tr');
+    const makeTh = (text, className, title) => {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      if (className) th.className = className;
+      if (title) th.title = title;
+      th.textContent = text;
+      return th;
+    };
+    tr.append(
+      makeTh('Ngành hàng', 'sticky-col'),
+      makeTh('Target ST', 'num-col'),
+    );
+    if (people.length) {
+      for (const p of people) {
+        const th = document.createElement('th');
+        th.scope = 'col';
+        th.className = 'emp-col';
+        th.title = [p.id, p.name].filter(Boolean).join(' - ');
+        const label = document.createElement('span');
+        label.textContent = p.short;
+        const sub = document.createElement('small');
+        sub.textContent = p.id;
+        th.append(label, sub);
+        tr.append(th);
+      }
+    } else {
+      tr.append(makeTh('Nhân viên', 'emp-empty-col', 'Nhập Mã NV ở mục Danh sách NV để hiện cột từng nhân viên'));
+    }
+    tr.append(
+      makeTh('Tổng NV / ST', 'num-col sum-col'),
+      makeTh('Nhanh', 'act-col'),
+    );
+    rosterMatrixHead.replaceChildren(tr);
+  }
+  function updateMatrixRowSummary(tr) {
+    const shopVal = parseReportNumber(tr.querySelector('[data-roster-cat-shop]')?.value || '');
+    const empInputs = Array.from(tr.querySelectorAll('[data-roster-cat-emp]'));
+    let sum = 0;
+    let anyVal = false;
+    for (const input of empInputs) {
+      const raw = input.value.trim();
+      input.classList.toggle('is-custom', Boolean(raw));
+      const num = raw ? parseReportNumber(raw) : null;
+      if (Number.isFinite(num)) { sum += num; anyVal = true; }
+    }
+    const sumCell = tr.querySelector('[data-matrix-sum]');
+    if (!sumCell) return;
+    sumCell.classList.remove('is-ok', 'is-warn', 'is-over');
+    if (!empInputs.length) {
+      sumCell.textContent = '—';
+      sumCell.title = 'Thêm nhân viên ở mục Danh sách NV để phân bổ';
+      return;
+    }
+    const roundedSum = Number(sum.toFixed(2));
+    if (Number.isFinite(shopVal) && shopVal > 0) {
+      sumCell.textContent = `${formatInputNumber(roundedSum)} / ${formatInputNumber(shopVal)}`;
+      const diff = Number((roundedSum - shopVal).toFixed(2));
+      if (Math.abs(diff) <= 1) {
+        sumCell.classList.add('is-ok');
+        sumCell.title = 'Khớp Target siêu thị';
+      } else if (diff < 0) {
+        sumCell.classList.add('is-warn');
+        sumCell.title = `Thiếu ${formatInputNumber(Math.abs(diff))} so với Target siêu thị`;
+      } else {
+        sumCell.classList.add('is-over');
+        sumCell.title = `Dư ${formatInputNumber(diff)} so với Target siêu thị`;
+      }
+    } else {
+      sumCell.textContent = anyVal ? formatInputNumber(roundedSum) : '—';
+      sumCell.title = '';
+    }
+  }
+  function divideMatrixRowEvenly(tr) {
+    const empInputs = Array.from(tr.querySelectorAll('[data-roster-cat-emp]'));
+    const shopVal = parseReportNumber(tr.querySelector('[data-roster-cat-shop]')?.value || '');
+    if (!empInputs.length || !Number.isFinite(shopVal) || shopVal < 0) return;
+    const each = Number((shopVal / empInputs.length).toFixed(1));
+    const formatted = formatInputNumber(each);
+    for (const input of empInputs) input.value = formatted;
+    tr._byPersonExtra = {};
+    tr._legacyPersonalTarget = null;
+    rosterEdited = true;
+    updateMatrixRowSummary(tr);
+  }
+  function addRosterCategory(item = {}, after, people = draftRosterPeople()) {
+    const tr = document.createElement('tr');
+    tr._byPersonExtra = {};
+    tr._legacyPersonalTarget = Number.isFinite(item.personalTarget) ? item.personalTarget : null;
+    const visibleKeys = new Set(people.map(p => p.key));
+    if (item.byPerson && typeof item.byPerson === 'object') {
+      for (const [k, v] of Object.entries(item.byPerson)) {
+        if (!visibleKeys.has(k.trim().toLowerCase()) && v !== '' && v != null) tr._byPersonExtra[k] = v;
+      }
+    }
+    const nameTd = document.createElement('td');
+    nameTd.className = 'sticky-col';
+    const nameWrap = document.createElement('div');
+    nameWrap.className = 'matrix-cat-cell';
     const name = document.createElement('input');
     name.dataset.rosterCatName = '';
     name.value = item.name || '';
     name.placeholder = 'Tên ngành hàng';
     name.setAttribute('aria-label', 'Tên ngành hàng nhập tay');
-    const shopTarget = document.createElement('input');
-    shopTarget.dataset.rosterCatShop = '';
-    shopTarget.dataset.numeric = 'decimal';
-    shopTarget.inputMode = 'decimal';
-    shopTarget.value = formatInputNumber(item.shopTarget);
-    shopTarget.placeholder = 'Target ST';
-    shopTarget.setAttribute('aria-label', 'Target siêu thị ngành hàng');
-    const personalTarget = document.createElement('input');
-    personalTarget.dataset.rosterCatPersonal = '';
-    personalTarget.dataset.numeric = 'decimal';
-    personalTarget.inputMode = 'decimal';
-    personalTarget.value = formatInputNumber(item.personalTarget);
-    personalTarget.placeholder = 'Target CN';
-    personalTarget.setAttribute('aria-label', 'Target cá nhân ngành hàng');
-    const remove = document.createElement('button');
-    remove.type = 'button';
-    remove.textContent = '×';
-    remove.className = 'roster-remove';
-    remove.setAttribute('aria-label', 'Bỏ ngành hàng');
-    remove.onclick = () => {
-      rosterEdited = true;
-      row.remove();
-      if (!rosterCategoryList.children.length) addRosterCategory().focus();
-    };
     const add = document.createElement('button');
     add.type = 'button';
     add.textContent = '+';
     add.className = 'roster-add';
+    add.title = 'Thêm ngành hàng bên dưới';
     add.setAttribute('aria-label', 'Thêm ngành hàng');
     add.onclick = () => {
       rosterEdited = true;
-      addRosterCategory({}, row).focus();
+      addRosterCategory({}, tr).focus();
     };
-    row.append(name, shopTarget, personalTarget, add, remove);
-    if (after) after.after(row);
-    else rosterCategoryList.append(row);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.textContent = '×';
+    remove.className = 'roster-remove';
+    remove.title = 'Xóa ngành hàng này';
+    remove.setAttribute('aria-label', 'Bỏ ngành hàng');
+    remove.onclick = () => {
+      rosterEdited = true;
+      tr.remove();
+      if (!rosterCategoryList.children.length) addRosterCategory().focus();
+    };
+    nameWrap.append(name, add, remove);
+    nameTd.append(nameWrap);
+
+    const shopTd = document.createElement('td');
+    shopTd.className = 'num-col';
+    const shopTarget = document.createElement('input');
+    shopTarget.dataset.rosterCatShop = '';
+    shopTarget.dataset.numeric = 'decimal';
+    shopTarget.inputMode = 'decimal';
+    shopTarget.value = typeof item.shopTargetText === 'string' ? item.shopTargetText : formatInputNumber(item.shopTarget);
+    shopTarget.placeholder = 'Target ST';
+    shopTarget.setAttribute('aria-label', 'Target siêu thị ngành hàng');
+    shopTarget.addEventListener('input', () => updateMatrixRowSummary(tr));
+    shopTd.append(shopTarget);
+
+    tr.append(nameTd, shopTd);
+
+    if (people.length) {
+      for (const p of people) {
+        const td = document.createElement('td');
+        td.className = 'emp-col';
+        const input = document.createElement('input');
+        input.dataset.rosterCatEmp = p.id;
+        input.dataset.numeric = 'decimal';
+        input.inputMode = 'decimal';
+        const rawOverride = lookupByPerson(item.byPerson, p.id);
+        const initialVal = rawOverride != null ? rawOverride : (Number.isFinite(item.personalTarget) ? item.personalTarget : null);
+        input.value = typeof initialVal === 'string' ? initialVal : formatInputNumber(initialVal);
+        input.placeholder = '—';
+        input.setAttribute('aria-label', `Target ${item.name || 'ngành hàng'} cho ${p.name || p.id}`);
+        input.addEventListener('input', () => {
+          tr._legacyPersonalTarget = null;
+          updateMatrixRowSummary(tr);
+        });
+        td.append(input);
+        tr.append(td);
+      }
+    } else {
+      const emptyTd = document.createElement('td');
+      emptyTd.className = 'emp-empty-cell';
+      emptyTd.textContent = '—';
+      tr.append(emptyTd);
+    }
+
+    const sumTd = document.createElement('td');
+    sumTd.className = 'num-col sum-col';
+    sumTd.dataset.matrixSum = '';
+    tr.append(sumTd);
+
+    const actTd = document.createElement('td');
+    actTd.className = 'act-col';
+    const divideBtn = document.createElement('button');
+    divideBtn.type = 'button';
+    divideBtn.className = 'roster-divide-btn';
+    divideBtn.textContent = 'Chia đều';
+    divideBtn.title = 'Chia đều Target ST cho tất cả nhân viên';
+    divideBtn.onclick = () => divideMatrixRowEvenly(tr);
+    actTd.append(divideBtn);
+    tr.append(actTd);
+
+    if (after) after.after(tr);
+    else rosterCategoryList.append(tr);
+    updateMatrixRowSummary(tr);
     return name;
   }
+  function readDraftCategoriesFromDom() {
+    return Array.from(rosterCategoryList.children).map(tr => {
+      const byPerson = { ...(tr._byPersonExtra || {}) };
+      for (const input of tr.querySelectorAll('[data-roster-cat-emp]')) {
+        const empId = input.dataset.rosterCatEmp;
+        const val = input.value.trim();
+        if (empId && val) byPerson[empId] = val;
+      }
+      return {
+        name: tr.querySelector('[data-roster-cat-name]')?.value || '',
+        shopTargetText: tr.querySelector('[data-roster-cat-shop]')?.value || '',
+        ...(Number.isFinite(tr._legacyPersonalTarget) && !tr.querySelectorAll('[data-roster-cat-emp]').length
+          ? { personalTarget: tr._legacyPersonalTarget } : {}),
+        byPerson,
+      };
+    });
+  }
+  function migrateMatrixPersonId(prevId, nextId) {
+    const prevKey = prevId.trim().toLowerCase();
+    for (const tr of rosterCategoryList.children) {
+      const input = Array.from(tr.querySelectorAll('[data-roster-cat-emp]'))
+        .find(el => (el.dataset.rosterCatEmp || '').trim().toLowerCase() === prevKey);
+      if (input) input.dataset.rosterCatEmp = nextId;
+      if (tr._byPersonExtra) {
+        for (const [k, v] of Object.entries(tr._byPersonExtra)) {
+          if (k.trim().toLowerCase() === prevKey) {
+            delete tr._byPersonExtra[k];
+            tr._byPersonExtra[nextId] = v;
+          }
+        }
+      }
+    }
+  }
+  function rebuildMatrixColumns() {
+    const people = draftRosterPeople();
+    const draft = readDraftCategoriesFromDom();
+    renderMatrixHeader(people);
+    rosterCategoryList.replaceChildren();
+    if (draft.length) {
+      for (const item of draft) addRosterCategory(item, null, people);
+    } else if (rosterOwner) {
+      addRosterCategory({}, null, people);
+    }
+  }
+  rosterMatrixAddBtn.onclick = () => {
+    rosterEdited = true;
+    addRosterCategory().focus();
+  };
+  rosterMatrixDivideAllBtn.onclick = () => {
+    for (const tr of rosterCategoryList.children) divideMatrixRowEvenly(tr);
+  };
+  rosterMatrixClearBtn.onclick = () => {
+    for (const tr of rosterCategoryList.children) {
+      for (const input of tr.querySelectorAll('[data-roster-cat-emp]')) input.value = '';
+      tr._byPersonExtra = {};
+      tr._legacyPersonalTarget = null;
+      updateMatrixRowSummary(tr);
+    }
+    rosterEdited = true;
+  };
+  rosterCategoryList.addEventListener('paste', event => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement)) return;
+    const text = event.clipboardData?.getData('text/plain') || '';
+    if (!text.includes('\t') && !text.includes('\n')) return;
+    const tr = target.closest('tr');
+    if (!tr) return;
+    const rowInputs = row => Array.from(row.querySelectorAll('input'));
+    const startCol = rowInputs(tr).indexOf(target);
+    if (startCol < 0) return;
+    event.preventDefault();
+    const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n');
+    const people = draftRosterPeople();
+    let rowIndex = Array.from(rosterCategoryList.children).indexOf(tr);
+    for (const line of lines) {
+      let currentTr = rosterCategoryList.children[rowIndex];
+      if (!currentTr) {
+        addRosterCategory({}, null, people);
+        currentTr = rosterCategoryList.children[rowIndex];
+      }
+      const inputs = rowInputs(currentTr);
+      const cells = line.split('\t');
+      for (let c = 0; c < cells.length && startCol + c < inputs.length; c++) {
+        const input = inputs[startCol + c];
+        const raw = cells[c].trim();
+        if (input.dataset.numeric) {
+          if (!raw) input.value = '';
+          else {
+            const parsed = parseReportNumber(raw);
+            input.value = Number.isFinite(parsed) ? formatInputNumber(parsed) : raw;
+          }
+        } else {
+          input.value = raw;
+        }
+      }
+      updateMatrixRowSummary(currentTr);
+      rowIndex++;
+    }
+    rosterEdited = true;
+  });
   function rosterData(value) {
     if (!Array.isArray(value?.rows) || !Array.isArray(value?.categories) ||
       (value.storeTarget != null && !Number.isFinite(value.storeTarget)) ||
@@ -385,16 +697,26 @@
         (person.target == null || Number.isFinite(person.target))) ||
       !value.categories.every(item => typeof item?.name === 'string' &&
         (item.shopTarget == null || Number.isFinite(item.shopTarget)) &&
-        (item.personalTarget == null || Number.isFinite(item.personalTarget)))) return null;
+        (item.personalTarget == null || Number.isFinite(item.personalTarget)) &&
+        (item.byPerson == null || (typeof item.byPerson === 'object' && !Array.isArray(item.byPerson) &&
+          Object.values(item.byPerson).every(v => Number.isFinite(v) && v >= 0))))) return null;
     return {
       ...(Number.isFinite(value.storeTarget) ? { storeTarget: value.storeTarget } : {}),
       ...(Number.isFinite(value.expectedPercent) && value.expectedPercent > 0 ? { expectedPercent: value.expectedPercent } : {}),
       rows: value.rows.map(({ id, name, target }) => ({ id, name, ...(Number.isFinite(target) ? { target } : {}) })),
-      categories: value.categories.map(({ name, shopTarget, personalTarget }) => ({
-        name,
-        ...(Number.isFinite(shopTarget) ? { shopTarget } : {}),
-        ...(Number.isFinite(personalTarget) ? { personalTarget } : {}),
-      })),
+      categories: value.categories.map(({ name, shopTarget, personalTarget, byPerson }) => {
+        const cleanByPerson = byPerson && typeof byPerson === 'object'
+          ? Object.fromEntries(Object.entries(byPerson)
+            .map(([k, v]) => [String(k).trim(), v])
+            .filter(([k, v]) => k && Number.isFinite(v) && v >= 0))
+          : null;
+        return {
+          name,
+          ...(Number.isFinite(shopTarget) ? { shopTarget } : {}),
+          ...(Number.isFinite(personalTarget) ? { personalTarget } : {}),
+          ...(cleanByPerson && Object.keys(cleanByPerson).length ? { byPerson: cleanByPerson } : {}),
+        };
+      }),
       enabled: value.enabled === true,
     };
   }
@@ -505,8 +827,9 @@
         const cat = catByKey.get(normalizeName(resolved));
         if (!cat) continue;
         if (row.name !== cat.name) { row.name = cat.name; changed = true; }
-        if (Number.isFinite(cat.personalTarget) && (overwriteTarget || row.target == null)) {
-          if (row.target !== cat.personalTarget) { row.target = cat.personalTarget; changed = true; }
+        const personalTarget = resolveCategoryPersonalTarget(cat, row.id);
+        if (Number.isFinite(personalTarget) && (overwriteTarget || row.target == null)) {
+          if (row.target !== personalTarget) { row.target = personalTarget; changed = true; }
         }
         const completion = calcActualPercent(row.actual, row.target);
         if (completion !== null && row.completion !== completion) { row.completion = completion; changed = true; }
@@ -542,10 +865,14 @@
     rosterPeopleList.replaceChildren();
     rosterCategoryList.replaceChildren();
     if (rosterOwner) {
-      for (const person of roster) addRosterPerson(person, null, { defaultTarget: commonTarget });
-      if (!roster.length) addRosterPerson();
-      for (const item of rosterCategories) addRosterCategory(item);
-      if (!rosterCategories.length) addRosterCategory();
+      for (const person of roster) addRosterPerson(person, null, { defaultTarget: commonTarget, syncMatrix: false });
+      if (!roster.length) addRosterPerson({}, null, { syncMatrix: false });
+      const people = draftRosterPeople();
+      renderMatrixHeader(people);
+      for (const item of rosterCategories) addRosterCategory(item, null, people);
+      if (!rosterCategories.length) addRosterCategory({}, null, people);
+    } else {
+      rosterMatrixHead.replaceChildren();
     }
     if (Number.isFinite(rosterStoreTarget)) {
       if (!field('store_target').value.trim()) field('store_target').value = formatInputNumber(rosterStoreTarget);
@@ -654,26 +981,36 @@
     for (const [index, row] of Array.from(rosterCategoryList.children).entries()) {
       const name = row.querySelector('[data-roster-cat-name]').value.trim();
       const shopText = row.querySelector('[data-roster-cat-shop]').value.trim();
-      const personalText = row.querySelector('[data-roster-cat-personal]').value.trim();
-      if (!name && !shopText && !personalText) continue;
+      const empInputs = Array.from(row.querySelectorAll('[data-roster-cat-emp]'));
+      const hasEmpValue = empInputs.some(input => input.value.trim() !== '');
+      if (!name && !shopText && !hasEmpValue) continue;
       if (!name) {
         rosterStatus.textContent = `Dòng NH ${index + 1} cần tên ngành hàng.`;
         return;
       }
       const shopTarget = shopText ? parseReportNumber(shopText) : null;
-      const personalTarget = personalText ? parseReportNumber(personalText) : null;
       if (shopText && (!Number.isFinite(shopTarget) || shopTarget < 0)) {
         rosterStatus.textContent = `Dòng NH ${index + 1} có Target siêu thị không hợp lệ.`;
         return;
       }
-      if (personalText && (!Number.isFinite(personalTarget) || personalTarget < 0)) {
-        rosterStatus.textContent = `Dòng NH ${index + 1} có Target cá nhân không hợp lệ.`;
-        return;
+      const byPerson = {};
+      for (const input of empInputs) {
+        const empId = (input.dataset.rosterCatEmp || '').trim();
+        const empText = input.value.trim();
+        if (!empId || !empText || !ids.has(empId.toLowerCase())) continue;
+        const empTarget = parseReportNumber(empText);
+        if (!Number.isFinite(empTarget) || empTarget < 0) {
+          rosterStatus.textContent = `Dòng NH ${index + 1} (${name}) có Target của NV ${empId} không hợp lệ.`;
+          return;
+        }
+        byPerson[empId] = empTarget;
       }
+      const fallbackPersonal = !empInputs.length && Number.isFinite(row._legacyPersonalTarget) ? row._legacyPersonalTarget : null;
       categories.push({
         name,
         ...(Number.isFinite(shopTarget) ? { shopTarget } : {}),
-        ...(Number.isFinite(personalTarget) ? { personalTarget } : {}),
+        ...(Number.isFinite(fallbackPersonal) ? { personalTarget: fallbackPersonal } : {}),
+        ...(Object.keys(byPerson).length ? { byPerson } : {}),
       });
     }
     if (new Set(categories.map(item => normalizeName(item.name))).size !== categories.length) {
@@ -1340,8 +1677,9 @@
         const basis = result.kind === 'categories' ? 'daily' : 'monthly';
         const rowMode = basis === 'daily' || (snapshot.chosen || choice.value) === 'realtime' ? 'realtime' : 'store';
         const previous = snapshot.detail.find(item => item.id?.toLowerCase() === record.employeeId.toLowerCase() && item.basis === basis && normalizeName(item.name) === normalizeName(resolvedLabel));
-        const target = Number.isFinite(rosterCat?.personalTarget)
-          ? (previous?.target ?? rosterCat.personalTarget)
+        const rosterPersonalTarget = resolveCategoryPersonalTarget(rosterCat, record.employeeId);
+        const target = Number.isFinite(rosterPersonalTarget)
+          ? (previous?.target ?? rosterPersonalTarget)
           : (previous?.target ?? record.target ?? null);
         const actual = record.actual ?? previous?.actual ?? null;
         const ctx = { storeActual: snapshot.store?.actual, storeForecast: snapshot.store?.forecast, rtActual: snapshot.realtime?.actual, rtForecast: snapshot.realtime?.forecast };
@@ -1529,7 +1867,10 @@
       }, capture().people, { selected: batch.length, read });
       reviewLastScan.hidden = staged.length === 0;
       const ignoredConflictKeys = new Set(['completion', 'projected', 'shopProjected', 'bill', 'attachment']);
-      if (Number.isFinite(rosterStoreTarget) || rosterCategories.some(c => Number.isFinite(c.shopTarget) || Number.isFinite(c.personalTarget))) {
+      const hasRosterCatTarget = rosterCategories.some(c =>
+        Number.isFinite(c.shopTarget) || Number.isFinite(c.personalTarget) ||
+        (c.byPerson && Object.values(c.byPerson).some(Number.isFinite)));
+      if (Number.isFinite(rosterStoreTarget) || hasRosterCatTarget) {
         ignoredConflictKeys.add('target');
         ignoredConflictKeys.add('shopTarget');
       }
@@ -1554,15 +1895,24 @@
   function employeeReports(snapshot, people) {
     const labels = snapshot.manualCategoryNames || categoryNames(snapshot);
     const details = new Map(snapshot.detail.filter(row => row.basis === 'monthly')
-      .map(row => [`${row.id}:${normalizeName(row.name)}`, row]));
+      .map(row => [`${String(row.id || '').toLowerCase()}:${normalizeName(row.name)}`, row]));
     const shops = new Map((snapshot.monthlyCategories || []).map(row => [normalizeName(row.name), row]));
+    const catByKey = rosterCategoryLookup();
     const values = row => [row?.target, row?.actual, pct(row?.projected)];
+    const detailValues = (personId, label) => {
+      const key = normalizeName(label);
+      const row = personId ? details.get(`${String(personId).toLowerCase()}:${key}`) : null;
+      if (row) return values(row);
+      const cat = catByKey.get(key);
+      const fallbackTarget = personId ? resolveCategoryPersonalTarget(cat, personId) : null;
+      return [fallbackTarget, null, null];
+    };
     const nameOf = person => [person.id, person.name].filter(Boolean).join(' - ');
     const cards = people.map(person => ({ blocks: [
       section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', '% trả chậm'],
         [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate)]], [2, 4]),
       ...(labels.length ? [section('Thi đua ngành hàng', ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
-        labels.map(label => [label, ...values(person.id ? details.get(`${person.id}:${normalizeName(label)}`) : null)]), [3])] : []),
+        labels.map(label => [label, ...detailValues(person.id, label)]), [3])] : []),
       ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
     ] }));
     const includeShop = Array.from(shops.values()).some(row => Number.isFinite(row.actual) || Number.isFinite(row.target));
@@ -1572,7 +1922,7 @@
     const orderedLabels = [...labels].sort((a, b) => byShopCompletion(shops.get(normalizeName(a)), shops.get(normalizeName(b))));
     const matrix = section('Theo dõi thi đua ngành hàng', headers, orderedLabels.map((label, index) => {
       const key = normalizeName(label);
-      const metrics = people.flatMap(person => values(person.id ? details.get(`${person.id}:${key}`) : null));
+      const metrics = people.flatMap(person => detailValues(person.id, label));
       if (includeShop) metrics.push(...values(shops.get(key)));
       return [index + 1, label, ...metrics];
     }), headings.map((_, index) => 4 + index * 3));
@@ -1609,7 +1959,7 @@
         .map(row => {
           const resolvedName = resolveRoster(row.name);
           const cat = catByKey.get(normalizeName(resolvedName));
-          const target = row.target ?? cat?.personalTarget ?? null;
+          const target = row.target ?? resolveCategoryPersonalTarget(cat, row.id) ?? null;
           const completion = calcActualPercent(row.actual, target) ?? row.completion ?? null;
           const rowMode = row.basis === 'daily' || snapshot.chosen === 'realtime' ? 'realtime' : 'store';
           const projected = calcProjectedPercent(row.actual, target, rowMode, date, snapshot.realtime?.time, ctx) ?? row.projected ?? null;
