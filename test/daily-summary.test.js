@@ -1,0 +1,226 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const ExcelJS = require('exceljs');
+const { createDailySummaryWorkbook } = require('../src/daily-summary-export');
+const { createDashboardWorkbook } = require('../src/export');
+
+test('generates 4-sheet daily summary workbook with live formulas, integer rounding, freeze panes, and roster filtering', async () => {
+  const bytes = await createDailySummaryWorkbook({
+    shop: '1435 - ĐMM_HPH',
+    month: '2026-12',
+    targetMonth: 3796,
+    rosterEnabled: true,
+    roster: [
+      { id: '62051', name: 'Trần Đại Phước', target: 632.7 },
+      { id: '234459', name: 'Nguyễn Tuấn Anh', target: 632.7 },
+    ],
+    rosterCategories: [
+      { name: 'CE Samsung', shopTarget: 233, byPerson: { '62051': 45, '234459': 30 } },
+      { name: 'Tivi TCL', shopTarget: 31, byPerson: { '62051': 5, '234459': 5 } },
+    ],
+    days: [
+      {
+        date: '2026-12-24',
+        dayTarget: 131.48,
+        store: { actual: 3704, loan: 2195, target: 3796, forecast: 4906, ssg: 15.6, installment: 59.8 },
+        people: [
+          { id: '62051', name: 'Trần Đại Phước', revenue: 631, target: 632.7, deferred: 460, installmentRate: 72.9 },
+          { id: '234459', name: 'Nguyễn Tuấn Anh', revenue: 355, target: 632.7, deferred: 129, installmentRate: 36.3 },
+          { id: '99999', name: 'Nhân viên ngoài danh sách', revenue: 99, target: 100, deferred: 10, installmentRate: 10 },
+        ],
+        monthlyCategories: [
+          { name: 'CE Samsung', target: 233, actual: 180, projected: 102.3 },
+          { name: 'Tivi TCL', target: 31, actual: 35, projected: 149.5 },
+          { name: 'Ngành ngoài danh sách', target: 50, actual: 10, projected: 25 },
+        ],
+        detail: [
+          { id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 38.4, projected: 113.0 },
+          { id: '234459', name: 'CE Samsung', basis: 'monthly', target: 30, actual: 19.1, projected: 84.3 },
+          { id: '62051', name: 'Tivi TCL', basis: 'monthly', target: 5, actual: 7.4, projected: 196.0 },
+          { id: '234459', name: 'Tivi TCL', basis: 'monthly', target: 5, actual: 3.0, projected: 79.5 },
+          { id: '99999', name: 'Ngành ngoài danh sách', basis: 'monthly', target: 10, actual: 5, projected: 50 },
+        ],
+      },
+      {
+        date: '2026-12-25',
+        dayTarget: 131.48,
+        store: { actual: 3850, loan: 2290, target: 3796, forecast: 4940, ssg: 16.0, installment: 60.1 },
+        people: [
+          { id: '62051', name: 'Trần Đại Phước', revenue: 660, target: 632.7, deferred: 485, installmentRate: 73.5 },
+          { id: '234459', name: 'Nguyễn Tuấn Anh', revenue: 370, target: 632.7, deferred: 138, installmentRate: 37.3 },
+          { id: '99999', name: 'Nhân viên ngoài danh sách', revenue: 120, target: 100, deferred: 12, installmentRate: 10 },
+        ],
+        monthlyCategories: [
+          { name: 'CE Samsung', target: 233, actual: 192, projected: 105.7 },
+          { name: 'Tivi TCL', target: 31, actual: 38, projected: 157.3 },
+          { name: 'Ngành ngoài danh sách', target: 50, actual: 15, projected: 35 },
+        ],
+        detail: [
+          { id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 41.2, projected: 117.5 },
+          { id: '234459', name: 'CE Samsung', basis: 'monthly', target: 30, actual: 21.0, projected: 89.8 },
+          { id: '62051', name: 'Tivi TCL', basis: 'monthly', target: 5, actual: 8.1, projected: 207.9 },
+          { id: '234459', name: 'Tivi TCL', basis: 'monthly', target: 5, actual: 3.4, projected: 87.3 },
+        ],
+      },
+    ],
+  });
+
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  assert.deepEqual(wb.worksheets.map(s => s.name), [
+    '1. Tổng hợp ST',
+    '2. Nhân viên theo ngày',
+    '3. Ngành hàng theo ngày',
+    '4. NH của NV theo ngày',
+  ]);
+
+  const freezeOf = sheet => ({ state: sheet.views[0].state, xSplit: sheet.views[0].xSplit, ySplit: sheet.views[0].ySplit });
+  const s1 = wb.getWorksheet('1. Tổng hợp ST');
+  assert.deepEqual(freezeOf(s1), { state: 'frozen', xSplit: 2, ySplit: 4 });
+  assert.equal(s1.getCell('C2').value, 3796);
+  assert.equal(s1.getCell('D2').value, null);
+  assert.equal(s1.getCell('F2').value, null);
+  assert.equal(s1.getCell('G2').value, null);
+  assert.equal(s1.getCell('C5').value, 131);
+  assert.equal(s1.getCell('C5').numFmt, '#,##0');
+  assert.equal(s1.getCell('H4').value, 'Trả chậm Ngày');
+  assert.equal(s1.getCell('I4').value, 'DT Trả chậm LK');
+  assert.match(s1.getCell('D6').value.formula, /G6-G5/);
+  assert.equal(s1.getCell('D6').value.result, 146);
+  assert.match(s1.getCell('H6').value.formula, /I6-I5/);
+  assert.equal(s1.getCell('H6').value.result, 95);
+  assert.match(s1.getCell('K6').value.formula, /J6\/\$C\$2/);
+
+  const s2 = wb.getWorksheet('2. Nhân viên theo ngày');
+  assert.deepEqual(freezeOf(s2), { state: 'frozen', xSplit: 4, ySplit: 3 });
+  assert.equal(s2.getCell('A2').value, 'BẢNG A · DOANH THU QĐ LŨY KẾ NHÂN VIÊN THEO NGÀY');
+  // Only 2 roster employees (99999 filtered out), and no TỔNG NHÂN VIÊN row
+  assert.equal(s2.getCell('B4').value, '62051');
+  assert.equal(s2.getCell('B5').value, '234459');
+  assert.equal(s2.getCell('A6').value, null);
+  // Bảng B daily formula for first employee (row 9)
+  assert.match(s2.getCell('E9').value.formula, /F4-E4/);
+
+  const s3 = wb.getWorksheet('3. Ngành hàng theo ngày');
+  assert.deepEqual(freezeOf(s3), { state: 'frozen', xSplit: 3, ySplit: 3 });
+  // No Tăng hôm nay column; headers end at LK mới nhất, Còn lại, % HT thực tế, % Dự kiến
+  assert.equal(s3.getCell('F3').value, 'LK mới nhất');
+  assert.equal(s3.getCell('G3').value, 'Còn lại');
+  assert.equal(s3.getCell('H3').value, '% HT thực tế');
+  assert.equal(s3.getCell('I3').value, '% Dự kiến');
+  // Only 2 roster categories (Ngành ngoài danh sách filtered out)
+  assert.equal(s3.getCell('B4').value, 'CE Samsung');
+  assert.equal(s3.getCell('B5').value, 'Tivi TCL');
+  assert.equal(s3.getCell('G5').value.result, 'Đã về số');
+  assert.match(s3.getCell('I4').value.formula, /'1\. Tổng hợp ST'!\$J\$6\/'1\. Tổng hợp ST'!\$G\$6/);
+
+  const s4 = wb.getWorksheet('4. NH của NV theo ngày');
+  assert.deepEqual(freezeOf(s4), { state: 'frozen', xSplit: 3, ySplit: 4 });
+  assert.equal(s4.getCell('A3').value, 'STT');
+  assert.equal(s4.getCell('B3').value, 'Ngành hàng');
+  assert.equal(s4.getCell('C3').value, 'Target CN');
+  assert.equal(s4.getCell('D3').value, 'Ngày 24/12/2026');
+  assert.equal(s4.getCell('D4').value, '62051 Phước');
+  assert.equal(s4.getCell('E4').value, '234459 Anh');
+  assert.equal(s4.getCell('F3').value, 'Ngày 25/12/2026');
+  // Bảng B daily formula for Phước on CE Samsung (row 11)
+  assert.match(s4.getCell('D11').value.formula, /F5-D5/);
+});
+
+test('omits Bảng B explanatory rows when only 1 day exists', async () => {
+  const bytes = await createDailySummaryWorkbook({
+    shop: '1435',
+    month: '2026-12',
+    targetMonth: 3796,
+    days: [{
+      date: '2026-12-26',
+      dayTarget: 191.4,
+      store: { actual: 4000, loan: 2300, target: 3796, forecast: 4950, ssg: 15, installment: 58 },
+      people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 690, target: 633, deferred: 500, installmentRate: 72 }],
+      monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 200, projected: 106 }],
+      detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 43, projected: 118 }],
+    }],
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  for (const name of ['2. Nhân viên theo ngày', '3. Ngành hàng theo ngày', '4. NH của NV theo ngày']) {
+    const sheet = wb.getWorksheet(name);
+    sheet.eachRow(row => {
+      row.eachCell(cell => {
+        assert.doesNotMatch(String(cell.value || ''), /Cần có từ 2 ngày/);
+      });
+    });
+  }
+});
+
+test('styles dayGoal highlight and green Đã về số in store dashboard Excel', async () => {
+  const bytes = await createDashboardWorkbook({
+    title: 'Lũy kế siêu thị',
+    shop: '1435',
+    period: '',
+    date: '2026-12-26',
+    sheets: [{
+      name: 'Lũy kế siêu thị',
+      revenueSummary: 'store',
+      blocks: [
+        { title: 'Doanh thu lũy kế', headers: ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'], rows: [[3850, 2290, 3796, 4940, 1.3]], percentages: [4] },
+        { title: 'Ngành hàng siêu thị lũy kế', headers: ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'], rows: [[1, 'Tivi TCL', 31, 38, 'Đã về số', 1.2258, 1.573]], percentages: [5, 6] },
+        { title: 'Mục tiêu ngày', accent: 'dayGoal', headers: ['Doanh thu', 'Trả chậm (35%)'], rows: [[191.4, 66.99]], percentages: [] },
+      ],
+    }],
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const sheet = wb.worksheets[0];
+  let foundDone = false;
+  let foundGoal = false;
+  sheet.eachRow(row => {
+    row.eachCell(cell => {
+      if (cell.value === 'Đã về số') {
+        foundDone = true;
+        assert.equal(cell.font.color.argb, 'FF08783F');
+      }
+      if (cell.value === 'Mục tiêu ngày') {
+        foundGoal = true;
+        assert.equal(cell.fill.fgColor.argb, 'FF0B6E4F');
+      }
+    });
+  });
+  assert.ok(foundDone && foundGoal);
+});
+
+test('maps 01/01 closing report to previous December month and treats day 02 as first sales day', async () => {
+  const bytes = await createDailySummaryWorkbook({
+    shop: '1435',
+    days: [
+      {
+        date: '2026-12-02',
+        dayTarget: 131,
+        store: { actual: 150, loan: 80, target: 3796, forecast: null, ssg: 10, installment: 53 },
+        people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 40, target: 633, deferred: 20, installmentRate: 50 }],
+        monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 12, projected: 160 }],
+        detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 3, projected: 206 }],
+      },
+      {
+        date: '2027-01-01',
+        dayTarget: 131,
+        store: { actual: 4950, loan: 2800, target: 3796, forecast: null, ssg: 16, installment: 57 },
+        people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 800, target: 633, deferred: 520, installmentRate: 65 }],
+        monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 250, projected: 107.3 }],
+        detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 50, projected: 111.1 }],
+      },
+    ],
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const s1 = wb.getWorksheet('1. Tổng hợp ST');
+  // Title auto-detects month 12/2026 from 2027-01-01 closing date!
+  assert.match(String(s1.getCell('A1').value), /THÁNG 12\/2026/);
+  // Day 02/12 (sales day 1) gets DT ngày = G5 and Trả chậm Ngày = I5
+  assert.equal(s1.getCell('D5').value.result, 150);
+  assert.match(s1.getCell('D5').value.formula, /G5/);
+  assert.equal(s1.getCell('H5').value.result, 80);
+  // Closing day 01/01 (31/31 days complete) uses fallback factor = 1 (not 31)
+  const s3 = wb.getWorksheet('3. Ngành hàng theo ngày');
+  assert.ok(Math.abs(s3.getCell('I4').value.result - (250 / 233)) < 1e-6);
+});

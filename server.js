@@ -346,6 +346,14 @@ const server = http.createServer(async (req, res) => {
       res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Length': bytes.length });
       return res.end(bytes);
     }
+    if (desktopReport && req.method === 'POST' && url.pathname === '/api/export-daily-summary') {
+      const input = await readJson(req, 16 * 1024 * 1024);
+      await waitForDependencies();
+      const { createDailySummaryWorkbook } = require('./src/daily-summary-export');
+      const bytes = Buffer.from(await createDailySummaryWorkbook(input));
+      res.writeHead(200, { 'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Content-Length': bytes.length });
+      return res.end(bytes);
+    }
     if (req.method === 'POST' && ['/api/export', '/api/export-image'].includes(url.pathname)) {
       const input = await readJson(req, 8 * 1024 * 1024);
       await waitForDependencies();

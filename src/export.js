@@ -179,7 +179,8 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
       cell.border = { left: edge(left), right: edge(right), top: edge(top), bottom: edge(bottom) };
     }
     function writeBlock(block, top, start, spans = block.headers.map(() => 1), { first = false, last = false, highlight = false } = {}) {
-      const { title: section, headers, rows, percentages = [] } = block;
+      const { title: section, headers, rows, percentages = [], accent } = block;
+      const dayGoal = accent === 'dayGoal';
       if (!Array.isArray(headers) || !Array.isArray(rows) || headers.length < 1 || headers.length > (matrix ? 16384 : 12)) {
         throw new Error('Cột hoặc dòng báo cáo không hợp lệ.');
       }
@@ -189,11 +190,12 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         const heading = sheet.getCell(top++, start);
         heading.value = section;
         styleCell(heading, {
-          fill: highlight ? '102D57' : personal && !first ? 'DBE9F9' : '083A8D',
+          fill: highlight ? '102D57' : dayGoal ? '0B6E4F' : personal && !first ? 'DBE9F9' : '083A8D',
           color: personal ? first ? 'FFDF69' : '173C6B' : 'FFFFFF',
-          size: highlight ? 19 : first ? 15 : 11, bold: true, align: 'left',
+          size: highlight ? 19 : dayGoal ? 14 : first ? 15 : 11, bold: true, align: 'left',
         });
         if (highlight) sheet.getRow(heading.row).height = 34;
+        else if (dayGoal) sheet.getRow(heading.row).height = 30;
         if (personal) {
           const headingRow = sheet.getRow(heading.row);
           const lines = Math.max(1, Math.ceil(String(section).length / 70));
@@ -207,6 +209,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         const header = showHeaders && index === 0;
         const row = sheet.getRow(top + index);
         if (highlight) row.height = header ? 31 : 44;
+        else if (dayGoal) row.height = header ? 26 : 38;
         let column = start;
         headers.forEach((label, offset) => {
           const value = values[offset];
@@ -215,18 +218,24 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           column += spans[offset];
           cell.value = typeof value === 'string' ? value : numberOrBlank(value);
           const numeric = typeof cell.value === 'number';
-          if (numeric) cell.numFmt = percentages.includes(offset) ? '0.00%'
-            : Number.isInteger(cell.value) ? '#,##0' : '#,##0.00';
-          const projected = !header && numeric && ['% dự kiến','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(label);
+          if (numeric) cell.numFmt = percentages.includes(offset) ? '0.0%'
+            : dayGoal || Number.isInteger(cell.value) ? '#,##0' : '#,##0.0';
+          const projected = !header && numeric && ['% dự kiến','% HT','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(label);
+          const doneGoal = !header && label === 'Còn lại' && value === 'Đã về số';
           const ratioMatch = !header && label === 'Thi đua NH' && typeof value === 'string' ? value.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
           const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;
           const primary = highlight && !header && (offset === 0 || offset === (revenueSummary === 'realtime' ? 2 : 4));
           styleCell(cell, {
             fill: highlight ? header ? '204B7B' : 'E8F1FC'
+              : dayGoal ? (header ? 'D4F2E3' : 'F2FBF6')
               : !showHeaders ? 'FFF2C6' : matrix && offset === 1 ? 'D4ECAA' : header ? personal ? 'FBEFC7' : 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
-            color: highlight && header ? 'FFFFFF' : projected ? (value >= 1 ? '08783F' : 'BD2130') : ratio !== null ? (ratio >= 0.5 ? '08783F' : 'BD2130') : '181818',
-            size: primary ? 23 : highlight ? header ? 12 : 15 : 11,
-            bold: highlight || header || projected || ratio !== null, align: numeric ? 'right' : 'left',
+            color: highlight && header ? 'FFFFFF'
+              : dayGoal ? (header ? '0B5D3B' : '085C37')
+              : projected ? (value >= 1 ? '08783F' : 'BD2130')
+              : doneGoal ? '08783F'
+              : ratio !== null ? (ratio >= 0.5 ? '08783F' : 'BD2130') : '181818',
+            size: primary ? 23 : dayGoal ? (header ? 12 : 18) : highlight ? header ? 12 : 15 : 11,
+            bold: highlight || dayGoal || header || projected || doneGoal || ratio !== null, align: numeric ? 'right' : 'left',
           });
           if (personal) personalBorders(cell, { left: offset === 0, right: offset === headers.length - 1, bottom: last && index === data.length - 1 });
           if (personal || matrix) {
@@ -270,7 +279,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
       for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col === 1 ? 7 : col === 2 ? 34 : 15;
     } else {
       for (const [index, block] of blocks.entries()) top = writeBlock(block, top, 1, undefined, { highlight: Boolean(revenueSummary) && index === 0 });
-      for (const column of sheet.columns) column.width = [24, 34, 32, 24, 18, 19][column.number - 1] || 18;
+      for (const column of sheet.columns) column.width = [14, 34, 24, 20, 18, 18, 18][column.number - 1] || 18;
     }
   }
   return workbook.xlsx.writeBuffer();

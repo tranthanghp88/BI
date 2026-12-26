@@ -1,6 +1,7 @@
 const { createWorker, PSM } = require('tesseract.js');
 const { parseScreenshot, mergeScans, parseNumber, recordIssues, refineMobileNames } = require('./parser');
 const { createWorkbook, createDashboardWorkbook } = require('./export');
+const { createDailySummaryWorkbook } = require('./daily-summary-export');
 const { imageLayout } = require('./image-layout');
 const { parseRevenueCards, parseRealtimeCards, readRealtimeCategories } = require('./revenue-ocr');
 const { runOverviewPipeline, rereadCell } = require('./ocr-pipeline');
@@ -304,6 +305,7 @@ globalThis.BIWeb = {
   scan(files) { return enqueueScan(() => scan(files)); },
   scanRevenue(file, mode) { return enqueueScan(() => scanRevenue(file, mode)); },
   async exportDashboard(input) { return new Blob([await createDashboardWorkbook(input)], { type: excelMime }); },
+  async exportDailySummary(input) { return new Blob([await createDailySummaryWorkbook(input)], { type: excelMime }); },
   async export(input, asImage) {
     const bytes = await createWorkbook(input);
     return asImage ? imageLayout(bytes) : new Blob([bytes], { type: excelMime });

@@ -11,6 +11,22 @@
   let offset = 0;
   let generation = 0;
   let prefsTableMissing = false;
+  let lastSilentSaveSig = '';
+  const normalizeShopKey = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+  const isStoreRow = row => row?.period === 'Lũy kế siêu thị' || row?.snapshot?.overview?.chosen === 'store';
+  function cumulativeMonthOf(isoDate) {
+    const m = String(isoDate || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+    d.setUTCDate(d.getUTCDate() - 1);
+    return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+  }
+  function cumulativeDateRange(monthYm) {
+    const [year, month] = monthYm.split('-').map(Number);
+    const next = new Date(Date.UTC(year, month, 1));
+    const nextYm = `${next.getUTCFullYear()}-${String(next.getUTCMonth() + 1).padStart(2, '0')}`;
+    return { start: `${monthYm}-02`, end: `${nextYm}-01` };
+  }
   globalThis.BIAccount = {
     async sessionToken() {
       if (!client || !user) return null;
@@ -21,6 +37,9 @@
     saveRoster: (owner, roster) => preferenceRequest(owner, 'roster', rosterKey, roster),
     readShops: owner => preferenceRequest(owner, 'shops', shopsKey),
     saveShops: (owner, shops) => preferenceRequest(owner, 'shops', shopsKey, shops),
+    saveReportSilent,
+    listAvailableMonths,
+    listMonthlyStoreReports,
   };
 
   function isMissingPrefsTable(error) {
@@ -286,20 +305,114 @@
     }
   }
 
+  async function saveReportSilent(snapshot) {
+    if (!client || !user || !snapshot) return false;
+    const owner = user.id;
+    try {
+      const encoded = JSON.stringify(snapshot);
+      if (new TextEncoder().encode(encoded).length > 950_000) return false;
+      const sig = `${owner}:${encoded}`;
+      if (sig === lastSilentSaveSig) return true;
+      const { shop, period, reportDate } = snapshot.data?.metadata || {};
+      if (!shop || !reportDate) return false;
+      const { error } = await client.from(table).insert({ shop, period: period || 'Lũy kế siêu thị', report_date: reportDate, snapshot });
+      if (error || owner !== user?.id) return false;
+      lastSilentSaveSig = sig;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function listAvailableMonths(shopName = '') {
+    const months = new Set();
+    const activeIso = typeof readReportDate === 'function' ? readReportDate() : '';
+    const todayYm = cumulativeMonthOf(activeIso || new Date().toISOString().slice(0, 10));
+    if (/^\d{4}-\d{2}$/.test(todayYm)) months.add(todayYm);
+    if (!client || !user) return [...months].sort().reverse();
+    const { data, error } = await client.from(table)
+      .select('report_date,shop,period')
+      .order('report_date', { ascending: false })
+      .limit(250);
+    if (!error && Array.isArray(data)) {
+      const wantShop = normalizeShopKey(shopName);
+      for (const row of data) {
+        if (row.period && row.period !== 'Lũy kế siêu thị') continue;
+        if (wantShop && normalizeShopKey(row.shop) !== wantShop) continue;
+        const ym = cumulativeMonthOf(row.report_date);
+        if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
+      }
+      if (wantShop && months.size <= 1) {
+        for (const row of data) {
+          if (row.period && row.period !== 'Lũy kế siêu thị') continue;
+          const ym = cumulativeMonthOf(row.report_date);
+          if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
+        }
+      }
+    }
+    return [...months].sort().reverse();
+  }
+
+  async function listMonthlyStoreReports(monthYm, shopName = '') {
+    if (!client || !user) throw new Error('Hãy đăng nhập tài khoản để gom dữ liệu lịch sử theo tháng.');
+    if (!/^\d{4}-\d{2}$/.test(String(monthYm || ''))) throw new Error('Tháng tổng hợp không hợp lệ.');
+    const { start, end } = cumulativeDateRange(monthYm);
+    const { data, error } = await client.from(table)
+      .select('id,shop,period,report_date,created_at,snapshot')
+      .gte('report_date', start)
+      .lte('report_date', end)
+      .order('created_at', { ascending: false })
+      .limit(300);
+    if (error) throw new Error('Không đọc được lịch sử tháng từ máy chủ.');
+    const storeRows = (data || []).filter(isStoreRow);
+    const wantShop = normalizeShopKey(shopName);
+    let matched = wantShop ? storeRows.filter(row => normalizeShopKey(row.shop) === wantShop) : storeRows;
+    if (!matched.length && wantShop && storeRows.length) {
+      const latestShopKey = normalizeShopKey(storeRows[0].shop);
+      matched = storeRows.filter(row => normalizeShopKey(row.shop) === latestShopKey);
+    }
+    const byDate = new Map();
+    for (const row of matched) {
+      const key = String(row.report_date || '').slice(0, 10);
+      if (!key || byDate.has(key)) continue;
+      byDate.set(key, row);
+    }
+    return [...byDate.values()].sort((a, b) => String(a.report_date).localeCompare(String(b.report_date)));
+  }
+
+  async function refreshMonthlySummaryPicker() {
+    const select = get('monthlySummaryMonth');
+    if (!select) return;
+    const currentShop = get('shopInput')?.value?.trim() || '';
+    const activeIso = typeof readReportDate === 'function' ? readReportDate() : '';
+    const preferred = cumulativeMonthOf(activeIso || new Date().toISOString().slice(0, 10));
+    const months = await listAvailableMonths(currentShop);
+    select.replaceChildren();
+    for (const ym of months) {
+      const option = document.createElement('option');
+      option.value = ym;
+      option.textContent = `Tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)}`;
+      select.append(option);
+    }
+    if (months.includes(preferred)) select.value = preferred;
+  }
+
   async function saveReport() {
     if (!user) return;
     const owner = user.id;
     get('saveHistoryBtn').disabled = true;
     try {
       const snapshot = BIReportSession.snapshot();
-      if (new TextEncoder().encode(JSON.stringify(snapshot)).length > 950_000) throw new Error('Báo cáo quá lớn để lưu. Hãy giảm số ngành hàng hoặc nhân viên đã chọn.');
+      const encoded = JSON.stringify(snapshot);
+      if (new TextEncoder().encode(encoded).length > 950_000) throw new Error('Báo cáo quá lớn để lưu. Hãy giảm số ngành hàng hoặc nhân viên đã chọn.');
       const { shop, period, reportDate } = snapshot.data.metadata;
       status('Đang lưu bảng KPI…', false, 'saveHistoryStatus');
       const { error } = await client.from(table).insert({ shop, period, report_date: reportDate, snapshot });
       if (error) throw new Error('Không lưu được báo cáo. Hãy kiểm tra kết nối và thử lại.');
       if (owner !== user?.id) return;
+      lastSilentSaveSig = `${owner}:${encoded}`;
       if (get('historyBtn').getAttribute('aria-expanded') === 'true') await listReports(true);
-      if (owner === user?.id) status('Đã lưu báo cáo trong 30 ngày.', false, 'saveHistoryStatus');
+      if (owner === user?.id) status('Đã lưu báo cáo trong 60 ngày.', false, 'saveHistoryStatus');
     } catch (error) {
       if (owner === user?.id) status(error.message, true, 'saveHistoryStatus');
     } finally {
@@ -336,6 +449,22 @@
       if (!user) return;
       showHistory(true);
       listReports(true);
+      refreshMonthlySummaryPicker().catch(() => {});
+    });
+    get('monthlySummaryBtn')?.addEventListener('click', async () => {
+      if (!user) return;
+      const btn = get('monthlySummaryBtn');
+      const ym = get('monthlySummaryMonth')?.value;
+      btn.disabled = true;
+      status('Đang tổng hợp dữ liệu tháng và tạo file Excel…', false, 'historyStatus');
+      try {
+        const count = await BIReportSession.exportMonthlySummary(ym);
+        status(`Đã tạo file Excel tổng hợp tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)} (${count} ngày dữ liệu).`, false, 'historyStatus');
+      } catch (error) {
+        status(error.message || 'Không xuất được file tổng hợp tháng.', true, 'historyStatus');
+      } finally {
+        btn.disabled = false;
+      }
     });
     get('closeHistoryBtn').addEventListener('click', () => showHistory(false));
     get('historyPanel').addEventListener('cancel', event => event.preventDefault());

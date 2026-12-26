@@ -139,7 +139,8 @@
       </details>
       <div class="action-buttons"><button class="button primary" type="submit" value="preview">Xem trước</button>
         <button class="button secondary" type="submit" value="png">Tải ảnh</button>
-        <button class="button secondary" type="submit" value="excel">Tải Excel</button></div>
+        <button class="button secondary" type="submit" value="excel">Tải Excel</button>
+        <button class="button secondary" type="button" data-monthly-summary hidden>Tổng hợp tháng (Excel)</button></div>
       <p class="status" data-overview-status role="status"></p>
       <div class="table-scroll"><canvas hidden aria-label="Xem trước báo cáo"></canvas></div>
     </form>`;
@@ -216,7 +217,8 @@
     if (Number.isFinite(act) && act > 0 && Number.isFinite(fc) && fc > 0) return fc / act;
     if (!date) return null;
     const [year, month, day] = date.split('-').map(Number);
-    if (!year || !month || !day || day <= 1) return null;
+    if (!year || !month || !day) return null;
+    if (day === 1) return 1;
     const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
     return daysInMonth / (day - 1);
   }
@@ -1334,6 +1336,8 @@
     layoutChoice.hidden = !hasLayouts;
     field('peopleLayout').disabled = !hasLayouts;
     panel.querySelector('[data-guest-categories]').hidden = Boolean(rosterOwner) || choice.value !== 'people';
+    const monthlyBtn = panel.querySelector('[data-monthly-summary]');
+    if (monthlyBtn) monthlyBtn.hidden = !rosterOwner;
     updateGoalFields();
     showTargetAllocation();
     recalculateDerivedFields();
@@ -1745,6 +1749,94 @@
       return snapshot?.overview ? createExcel(snapshot.overview, snapshot.data.metadata.shop, snapshot.data.metadata.reportDate).then(blob =>
         downloadBlob(blob, `${titles[snapshot.overview.chosen]}.xlsx`)) : legacy.download(snapshot);
     },
+    async exportMonthlySummary(monthYm) {
+      const prevIsoDate = iso => {
+        const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return iso;
+        const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+        d.setUTCDate(d.getUTCDate() - 1);
+        return d.toISOString().slice(0, 10);
+      };
+      const cumulativeMonthOf = iso => prevIsoDate(iso).slice(0, 7);
+      const dateIso = readReportDate() || todayLocalIso();
+      const ym = /^\d{4}-\d{2}$/.test(String(monthYm || '')) ? monthYm : cumulativeMonthOf(dateIso);
+      const activeShop = shop.value.trim();
+      const savedRows = globalThis.BIAccount?.listMonthlyStoreReports
+        ? await BIAccount.listMonthlyStoreReports(ym, activeShop)
+        : [];
+      const dayMap = new Map();
+      let resolvedShop = activeShop;
+      const toDayEntry = (ov, date, fallbackShop) => {
+        if (!resolvedShop && fallbackShop) resolvedShop = fallbackShop;
+        const copy = structuredClone(ov);
+        const hidden = new Set(copy.hiddenCategories || []);
+        if (roster.length || rosterCategories.length) applyRosterToData(copy, { overwriteTarget: false, includeMissing: false });
+        const rosterNames = rosterCategories.map(item => item.name);
+        const permittedCats = new Set(rosterNames.map(normalizeName));
+        const allowedEmpIds = new Set(roster.map(p => p.id.toLowerCase()));
+        const resolveCat = name => rosterNames.length ? matchCategoryName(name, rosterNames) : name;
+        const storeTarget = copy.store?.target ?? rosterStoreTarget;
+        const alloc = targetAllocation(storeTarget, copy.goals || {}, prevIsoDate(date));
+        const dayTarget = parseReportNumber(copy.goals?.dayGoal) ?? alloc?.amount ?? null;
+        let peopleList = (copy.people || []).filter(p => isStaff(p.id));
+        if (rosterEnabled && allowedEmpIds.size) {
+          peopleList = peopleList.filter(p => p.id && allowedEmpIds.has(p.id.toLowerCase()));
+        }
+        let monthlyCats = (copy.monthlyCategories || [])
+          .map(c => ({ ...c, name: resolveCat(c.name) }))
+          .filter(c => !hidden.has(normalizeName(c.name)));
+        if (rosterEnabled && permittedCats.size) {
+          monthlyCats = monthlyCats.filter(c => permittedCats.has(normalizeName(c.name)));
+        }
+        let detailRows = (copy.detail || [])
+          .filter(d => isStaff(d.id))
+          .map(d => ({ ...d, name: resolveCat(d.name) }))
+          .filter(d => !hidden.has(normalizeName(d.name)));
+        if (rosterEnabled) {
+          if (allowedEmpIds.size) detailRows = detailRows.filter(d => d.id && allowedEmpIds.has(d.id.toLowerCase()));
+          if (permittedCats.size) detailRows = detailRows.filter(d => permittedCats.has(normalizeName(d.name)));
+        }
+        return {
+          date,
+          dayTarget: Number.isFinite(dayTarget) ? Math.round(dayTarget) : null,
+          store: copy.store || {},
+          people: peopleList,
+          monthlyCategories: monthlyCats,
+          detail: detailRows,
+        };
+      };
+      for (const row of savedRows) {
+        const ov = row.snapshot?.overview;
+        const d = String(row.report_date || '').slice(0, 10);
+        if (!ov || !d) continue;
+        dayMap.set(d, toDayEntry(ov, d, row.shop));
+      }
+      // Include current on-screen Lũy kế siêu thị draft if its cumulative sales month matches ym
+      const current = capture();
+      const hasCurrentStoreData = Object.values(current.store || {}).some(Number.isFinite) ||
+        current.people.some(p => Number.isFinite(p.revenue)) ||
+        current.monthlyCategories.some(c => Number.isFinite(c.actual));
+      if (current.chosen === 'store' && hasCurrentStoreData && cumulativeMonthOf(dateIso) === ym) {
+        dayMap.set(dateIso, toDayEntry(current, dateIso, activeShop));
+      }
+      const days = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date));
+      if (!days.length) {
+        throw new Error(`Chưa có dữ liệu bảng Lũy kế siêu thị nào trong tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)}.`);
+      }
+      const finalShop = resolvedShop || 'Siêu thị';
+      const payload = {
+        shop: finalShop,
+        month: ym,
+        targetMonth: rosterStoreTarget ?? days[days.length - 1].store?.target ?? null,
+        days,
+        roster,
+        rosterCategories,
+        rosterEnabled,
+      };
+      const blob = await createDailySummaryExcel(payload);
+      downloadBlob(blob, `Tong-hop-ngay_${finalShop}_${ym.slice(5, 7)}-${ym.slice(0, 4)}.xlsx`);
+      return days.length;
+    },
     closeCloudReport() {
       if (cloudOverview) window.location.reload();
       else legacy.closeCloudReport();
@@ -1994,15 +2086,17 @@
       const dayRate = divide(revenue, target) ?? (target == null ? pct(totals.completion) : null);
       const time = totals.time?.replace(/^(\d{2}):(\d{2})$/, "$1h$2'");
       const daily = snapshot.detail.filter(row => row.basis === 'daily' && isStaff(row.id));
+      const realtimeCats = snapshot.categories
+        .filter(row => row.target != null || row.actual != null || row.rate != null)
+        .sort((a, b) => rank(b.rate) - rank(a.rate) || rank(b.actual) - rank(a.actual) || String(a.name || '').localeCompare(String(b.name || ''), 'vi'));
       const blocks = [
         section('Doanh thu realtime', [time ? `Doanh thu tại ${time}` : 'Doanh thu realtime', 'Target ngày', '% HT Target ngày', 'Doanh thu dự kiến', 'DT QĐ khoản vay', 'SSG hôm nay', 'Tỷ trọng trả chậm'],
           [[roundAmount(revenue), roundAmount(target), dayRate,
             forecast, roundAmount(totals.loan), pct(totals.ssg), pct(totals.installment)]], [2, 5, 6]),
         section('Doanh thu nhân viên trong ngày', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'DT Trả góp QĐ', 'Tỉ trọng trả góp'],
           people.map((person, index) => [index + 1, person.id, person.name, person.revenue, person.deferred, pct(person.installmentRate)]), [5]),
-        section('Doanh thu ngành hàng realtime', ['Ngành hàng', 'Đơn vị', 'Target ngày', 'Thực hiện', '% HT ngày'],
-          snapshot.categories.filter(row => row.target != null || row.actual != null || row.rate != null)
-            .map(row => [row.name, row.unit, row.target, row.actual, pct(row.rate)]), [4]),
+        section('Doanh thu ngành hàng realtime', ['STT', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày'],
+          realtimeCats.map((row, index) => [index + 1, row.name, row.target, row.actual, pct(row.rate)]), [4]),
       ];
       if (daily.length) blocks.push(section('Ngành hàng từng nhân viên theo ngày',
         ['User', 'Nhân viên', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày', '% dự kiến'],
@@ -2030,23 +2124,31 @@
       section('Doanh thu lũy kế', ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'],
         [[v.actual, v.loan, storeTarget, storeForecast, storeForecastRate]], [4]),
       section('Hiệu quả kinh doanh', ['SSG lũy kế', 'Tỷ trọng trả chậm'], [[pct(v.ssg), pct(v.installment)]], [0, 1]),
-      section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'Doanh thu trả chậm', 'Thi đua NH'],
+      section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'DT trả chậm', 'Tỷ trọng trả chậm', 'Thi đua NH'],
         people.map((person, index) => {
           const achieved = achievedByEmployee.get(person.id?.toLowerCase())?.size ?? 0;
-          return [index + 1, person.id, person.name, person.revenue, person.deferred,
+          return [index + 1, person.id, person.name, person.revenue, person.deferred, pct(person.installmentRate),
             trackedCategories.size ? `${achieved} / ${trackedCategories.size}` : null];
-        })),
-      section('Ngành hàng siêu thị lũy kế', ['Ngành hàng', 'Target tháng', 'Lũy kế', '% dự kiến'],
-        monthlyCategories.map(row => [row.name, row.target, row.actual, pct(row.projected)]), [3]),
+        }), [5]),
+      section('Ngành hàng siêu thị lũy kế', ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'],
+        monthlyCategories.map((row, index) => {
+          const remaining = Number.isFinite(row.target) && Number.isFinite(row.actual)
+            ? (row.target > 0 && row.actual >= row.target ? 'Đã về số' : roundAmount(row.target - row.actual))
+            : null;
+          return [index + 1, row.name, row.target, row.actual, remaining, divide(row.actual, row.target), pct(row.projected)];
+        }), [5, 6]),
     ];
     if (goal.showDay) {
       const amount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
-      blocks.push(section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[roundAmount(amount), Number.isFinite(amount) ? roundAmount(amount * 0.35) : null]]));
+      blocks.push(Object.assign(
+        section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[roundAmount(amount), Number.isFinite(amount) ? roundAmount(amount * 0.35) : null]]),
+        { accent: 'dayGoal' },
+      ));
       const [year, month] = date.split('-').map(Number);
       const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
       const categoryGoals = monthlyCategories.filter(row => Number.isFinite(row.target));
-      if (categoryGoals.length) blocks.push(section('Mục tiêu ngày theo ngành hàng', ['Ngành hàng', 'Target NH/ngày'],
-        categoryGoals.map(row => [row.name, roundAmount(row.target / daysInMonth)])));
+      if (categoryGoals.length) blocks.push(section('Mục tiêu ngày theo ngành hàng', ['STT', 'Ngành hàng', 'Target NH/ngày'],
+        categoryGoals.map((row, index) => [index + 1, row.name, roundAmount(row.target / daysInMonth)])));
     }
     if (goal.showWeek && (goal.weekGoal.trim() || goal.weekDaily.trim())) {
       const start = parseReportDate(goal.weekStart);
@@ -2068,6 +2170,27 @@
     const payload = { title: titles[snapshot.chosen], shop: name, period: '', date, sheets: buildReport(snapshot, date) };
     return globalThis.BIWeb ? BIWeb.exportDashboard(payload) : postReport('/api/export-dashboard', payload).then(response => response.blob());
   }
+  function createDailySummaryExcel(payload) {
+    return globalThis.BIWeb ? BIWeb.exportDailySummary(payload) : postReport('/api/export-daily-summary', payload).then(response => response.blob());
+  }
+  panel.querySelector('[data-monthly-summary]')?.addEventListener('click', async event => {
+    const btn = event.currentTarget;
+    const output = panel.querySelector('[data-overview-status]');
+    btn.disabled = true;
+    output.textContent = 'Đang tổng hợp dữ liệu tháng và tạo file Excel…';
+    try {
+      const dateIso = readReportDate() || todayLocalIso();
+      const d = new Date(dateIso + 'T00:00:00Z');
+      d.setUTCDate(d.getUTCDate() - 1);
+      const ym = d.toISOString().slice(0, 7);
+      const count = await BIReportSession.exportMonthlySummary(ym);
+      output.textContent = `Đã tạo file Excel tổng hợp tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)} (${count} ngày dữ liệu).`;
+    } catch (error) {
+      output.textContent = error.message || 'Không tạo được file Excel tổng hợp tháng.';
+    } finally {
+      btn.disabled = false;
+    }
+  });
   function downloadBlob(blob, name) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
@@ -2222,11 +2345,80 @@
       write(displayDate(date), width - 150, 46, '#fff', 18, true);
       paint('#ffcf36', 0, 92, width, 5);
     }
+    function blockColumnWidths(headers, blockWidth) {
+      if (headers[0] !== 'STT') return headers.map(() => blockWidth / headers.length);
+      const weights = headers.map(label => {
+        if (label === 'STT') return 0.48;
+        if (label === 'Ngành hàng') return 2.55;
+        if (label === 'Họ tên') return 2.15;
+        if (label === 'User') return 0.95;
+        if (label === 'Còn lại') return 1.15;
+        return 1.1;
+      });
+      const total = weights.reduce((sum, w) => sum + w, 0);
+      return weights.map(w => (blockWidth * w) / total);
+    }
+    function drawDayGoalCard(block, left, blockWidth) {
+      const top = y;
+      const cardHeight = 148;
+      const [values] = block.rows;
+      const headers = block.headers;
+      commands.push(() => {
+        context.save();
+        context.beginPath();
+        context.roundRect(left, top, blockWidth, cardHeight, 14);
+        context.clip();
+        const headerGrad = context.createLinearGradient(left, top, left + blockWidth, top + 44);
+        headerGrad.addColorStop(0, '#0b5d3b');
+        headerGrad.addColorStop(1, '#138252');
+        context.fillStyle = headerGrad;
+        context.fillRect(left, top, blockWidth, 44);
+        context.fillStyle = '#ffcf36';
+        context.fillRect(left, top, 8, cardHeight);
+        context.fillStyle = '#f2fbf6';
+        context.fillRect(left + 8, top + 44, blockWidth - 8, cardHeight - 44);
+        context.fillStyle = '#ffffff';
+        context.font = '700 20px Segoe UI, sans-serif';
+        context.textBaseline = 'top';
+        context.fillText(block.title.toLocaleUpperCase('vi'), left + 24, top + 11);
+        const colW = (blockWidth - 48) / Math.max(1, headers.length);
+        headers.forEach((label, idx) => {
+          const x = left + 28 + idx * colW;
+          if (idx > 0) {
+            context.fillStyle = '#bfe3ce';
+            context.fillRect(x - 16, top + 58, 2, 74);
+          }
+          context.fillStyle = '#2d5a43';
+          context.font = '700 16px Segoe UI, sans-serif';
+          context.fillText(label, x, top + 56, colW - 24);
+          const raw = values?.[idx];
+          const formatted = Number.isFinite(raw) ? formatInputNumber(roundAmount(raw)) : (raw || '—');
+          context.fillStyle = idx === 0 ? '#085c37' : '#0f3d75';
+          context.font = '700 40px Segoe UI, sans-serif';
+          const numText = formatted;
+          context.fillText(numText, x, top + 82, colW - 110);
+          if (Number.isFinite(raw)) {
+            const numW = Math.min(context.measureText(numText).width, colW - 110);
+            context.fillStyle = '#476859';
+            context.font = '600 18px Segoe UI, sans-serif';
+            context.fillText('triệu', x + numW + 10, top + 101);
+          }
+        });
+        context.restore();
+        context.beginPath();
+        context.roundRect(left + 1, top + 1, blockWidth - 2, cardHeight - 2, 14);
+        context.strokeStyle = '#138252';
+        context.lineWidth = 2;
+        context.stroke();
+      });
+      y += cardHeight + 16;
+    }
     function drawBlock(block, left, blockWidth) {
+      if (block.accent === 'dayGoal') return drawDayGoalCard(block, left, blockWidth);
       paint('#083a8d', left, y, blockWidth, 31);
       write(block.title, left + 10, y + 4, '#fff', 17, true);
       y += 31;
-      drawRows(block, left, blockWidth);
+      drawRows(block, left, blockWidth, blockColumnWidths(block.headers, blockWidth));
       y += 13;
     }
     function drawRows(block, left, blockWidth, widths = block.headers.map(() => blockWidth / block.headers.length), showHeaders = true) {
@@ -2237,7 +2429,8 @@
       rows.forEach((row, index) => {
         const header = showHeaders && index === 0;
         const projected = col => !header && Number.isFinite(row[col]) &&
-          ['% dự kiến','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(block.headers[col]);
+          ['% dự kiến','% HT','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(block.headers[col]);
+        const doneGoal = col => !header && block.headers[col] === 'Còn lại' && row[col] === 'Đã về số';
         const competitionRatio = col => {
           if (header || block.headers[col] !== 'Thi đua NH' || typeof row[col] !== 'string') return null;
           const match = row[col].match(/^(\d+)\s*\/\s*(\d+)$/);
@@ -2256,9 +2449,11 @@
         paint(fill, left, y, blockWidth, height);
         lines.forEach((cell, col) => {
           const isProjected = projected(col);
+          const isDoneGoal = doneGoal(col);
           const ratio = competitionRatio(col);
-          const highlight = isProjected || ratio !== null;
+          const highlight = isProjected || isDoneGoal || ratio !== null;
           const color = isProjected ? (row[col] >= 1 ? '#08783f' : '#bd2130')
+            : isDoneGoal ? '#08783f'
             : ratio !== null ? (ratio >= 0.5 ? '#08783f' : '#bd2130') : '#122849';
           if (matrix && col === 1) paint('#d4ecaa', starts[col], y, widths[col], height);
           if (matrix || personal && col > 0) paint(matrix ? '#a8b6c8' : '#d1deec', starts[col], y, 1, height);
@@ -2353,8 +2548,12 @@
       }
       if (snapshot.chosen === 'people' && !snapshot.people.length && !rosterEnabled) throw new Error('Chưa có dữ liệu nhân viên.');
       const action = event.submitter?.value;
-      if (action === 'excel') downloadBlob(await createExcel(snapshot, name, date), `${titles[snapshot.chosen]} ${name}.xlsx`);
-      else {
+      if (action === 'excel') {
+        downloadBlob(await createExcel(snapshot, name, date), `${titles[snapshot.chosen]} ${name}.xlsx`);
+        if (snapshot.chosen === 'store' && rosterOwner && globalThis.BIAccount?.saveReportSilent) {
+          BIAccount.saveReportSilent(BIReportSession.snapshot());
+        }
+      } else {
         const reports = buildReport(snapshot, date);
         const report = snapshot.chosen === 'people' ? reports.find(sheet => sheet.layout === snapshot.peopleLayout) : reports[0];
         const title = report.layout === 'matrix' ? `Theo dõi thi đua ngành hàng · Tháng ${displayDate(date).slice(3)}`
@@ -2364,6 +2563,9 @@
           const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
           if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
           downloadBlob(blob, `${report.name} ${name}.png`);
+          if (snapshot.chosen === 'store' && rosterOwner && globalThis.BIAccount?.saveReportSilent) {
+            BIAccount.saveReportSilent(BIReportSession.snapshot());
+          }
         }
       }
     } catch (error) { output.textContent = error.message; }
