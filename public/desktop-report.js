@@ -272,17 +272,18 @@
     if (!text) return '';
     if (knownRosterNames.length) {
       const key = normalizeName(text);
-      const matchedRoster = knownRosterNames.some(item => normalizeName(item) === key);
-      if (matchedRoster) return '';
-      return `Tên ngành hàng "${text}" chưa khớp với Danh sách NH đã thiết lập — cần kiểm tra lại.`;
+      if (knownRosterNames.some(item => normalizeName(item) === key)) return '';
     }
     if (/^\d+\s+/.test(text)) return `Tên ngành hàng "${text}" có số lạ ở đầu (nghi do icon ngôi sao OCR).`;
-    if (/^(?:[Ww][wrfv]?|[Ff]r|Ñ|[★☆*•●])\s+/u.test(text)) return `Tên ngành hàng "${text}" có ký tự lạ ở đầu (nghi do icon ngôi sao OCR).`;
-    if (/(?<=[\p{Ll}])(?:DT|SL)\s*$/u.test(text) || /\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|Dĩ|pĩ)\s*$/i.test(text)) {
+    if (/^(?:[Ww][wrfv]?|[Ff]r|Ñ|[★☆*•●|[\]()])\s+/u.test(text)) return `Tên ngành hàng "${text}" có ký tự lạ ở đầu (nghi do icon ngôi sao OCR).`;
+    if (/(?<=[\p{Ll}])(?:DT|SL)\s*$/u.test(text) || /\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|Dĩ|pĩ|Dpr)\s*$/i.test(text) || /\s+[DbBptos]\s*$/.test(text)) {
       return `Tên ngành hàng "${text}" có thể vẫn dính ký tự DT/SL ở cuối.`;
     }
     if (/[\p{Ll}][A-Z]{2,}/u.test(text) && !/\b(?:iPhone|iPad|MacBook|SmartTV|eBill|eSIM)\b/i.test(text)) {
       return `Tên ngành hàng "${text}" bị dính chữ hoa/thường bất thường — cần kiểm tra lại.`;
+    }
+    if (/[|[\]{}<>~^_=\\]/.test(text)) {
+      return `Tên ngành hàng "${text}" chứa ký tự lạ từ OCR — cần kiểm tra lại.`;
     }
     return '';
   }
@@ -2430,6 +2431,8 @@
     const knownCategories = [...rosterCategories.map(c => c.name), ...categoryNames(capture())];
     const resolveCatKey = label => normalizeName(matchCategoryName(label, knownCategories));
     const { byId: rosterById } = rosterLookup();
+    const allowedEmpIds = new Set(roster.map(p => p.id.toLowerCase()));
+    const allowedCatKeys = new Set(rosterCategories.map(c => normalizeName(c.name)));
     // Collect conflicting values per metric so tooltip shows concrete numbers.
     const conflictValues = new Map();
     for (const entry of batch) {
@@ -2447,20 +2450,21 @@
       const res = entry.result;
       for (const cell of entry.cells || []) {
         if (ignoredKeys.has(cell.key)) continue;
-        const needsFlag = Boolean(cell.conflict || cell.status === 'error' || cell.status === 'review');
+        // Only flag genuine OCR issues: cross-image/retry conflicts, explicit validation errors, or invalid/unreadable error cells.
+        // Do NOT flag normal `status === 'review'` (which triggers whenever confidence is null or < 95%).
+        const needsFlag = Boolean(cell.conflict || cell.error || cell.status === 'error');
         if (!needsFlag) continue;
         const metric = cell.key === 'revenue' && res.employeeRevenueColumn ? 'employeeRevenue' : cell.key;
         const mKey = [res.kind, cell.group || String(cell.row || '').normalize('NFD').replace(/\p{M}/gu, ''), metric].join('|');
         const vals = conflictValues.get(mKey);
         const reason = cell.conflict
           ? `Mâu thuẫn giữa các ảnh${vals?.size ? `: ${[...vals].join(' vs ')}` : ''}`
-          : (cell.error || (Number.isFinite(cell.confidence)
-            ? `Độ tin cậy OCR thấp (${Math.round(cell.confidence)}%) — cần kiểm tra lại`
-            : 'Ô OCR chưa chắc chắn — cần kiểm tra lại'));
+          : (cell.error || 'Không đọc chắc chắn giá trị trên ảnh — cần kiểm tra lại');
         const p = cell.path || [];
         if ((res.kind === 'store' || res.kind === 'realtime') && p[0] === 'values') {
+          if (cell.value == null && !cell.error && !cell.conflict && ['loan', 'installment', 'ssg'].includes(cell.key)) continue;
           const input = field(`${res.kind}_${cell.key}`);
-          if (input && !input.closest('[hidden]')) flagInputElement(input, reason);
+          if (input && !input.closest('[hidden]') && input.dataset.automatic !== 'true') flagInputElement(input, reason);
           continue;
         }
         if (res.kind === 'people' && p[0] === 'rows') {
@@ -2468,6 +2472,8 @@
           if (!src) continue;
           const sid = String(src.id || '').toLowerCase();
           const sname = normalizeName(src.name || '');
+          if (rosterEnabled && allowedEmpIds.size && sid && !allowedEmpIds.has(sid)) continue;
+          if ((cell.key === 'name' || cell.key === 'id') && sid && rosterById.has(sid)) continue;
           const tr = findRow('people', row => (sid && valOf(row, 'id').toLowerCase() === sid) || (sname && normalizeName(valOf(row, 'name')) === sname));
           if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
           continue;
@@ -2476,6 +2482,8 @@
           const src = res.rows?.[p[1]];
           if (!src) continue;
           const ckey = resolveCatKey(src.name);
+          if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) continue;
+          if (cell.key === 'name' && allowedCatKeys.has(ckey)) continue;
           const tr = findRow('categories', row => normalizeName(valOf(row, 'name')) === ckey);
           if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
           continue;
@@ -2485,15 +2493,16 @@
             const emp = res.detail.employees?.[p[2]];
             if (!emp) continue;
             const sid = String(emp.id || '').toLowerCase();
-            if (cell.key === 'name' && sid && rosterById.has(sid)) continue;
+            if (rosterEnabled && allowedEmpIds.size && sid && !allowedEmpIds.has(sid)) continue;
+            if ((cell.key === 'name' || cell.key === 'id') && sid && rosterById.has(sid)) continue;
             const tr = findRow('people', row => sid && valOf(row, 'id').toLowerCase() === sid);
             if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
           } else if (p[1] === 'categories') {
             const cat = res.detail.categories?.[p[2]];
             if (!cat) continue;
             const ckey = resolveCatKey(cat.label);
-            // If label matched a Roster NH cleanly, auto-fixed silently (no red dot per user preference).
-            if (cell.key === 'label' && rosterCategories.some(rc => normalizeName(rc.name) === ckey)) continue;
+            if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) continue;
+            if (cell.key === 'label' && allowedCatKeys.has(ckey)) continue;
             const col = cell.key === 'shopActual' ? 'actual' : cell.key === 'shopTarget' ? 'target' : cell.key === 'label' ? 'name' : cell.key;
             const tr = findRow('monthly', row => normalizeName(valOf(row, 'name')) === ckey);
             if (tr) flagInputElement(tr.querySelector(`[data-key="${col}"]`), reason);
@@ -2503,6 +2512,8 @@
             const cat = res.detail.categories?.find(c => c.id === rec.categoryId);
             const ckey = cat ? resolveCatKey(cat.label) : normalizeName(rec.categoryId);
             const sid = String(rec.employeeId || '').toLowerCase();
+            if (rosterEnabled && allowedEmpIds.size && !allowedEmpIds.has(sid)) continue;
+            if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) continue;
             const basis = res.basis || 'monthly';
             const tr = findRow('detail', row =>
               valOf(row, 'id').toLowerCase() === sid &&
