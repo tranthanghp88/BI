@@ -322,6 +322,10 @@ const server = http.createServer(async (req, res) => {
       return res.end(script);
     }
     if (req.method === 'GET' && url.pathname === '/bi.ico') return await serveFile(res, 'bi.ico', 'image/x-icon');
+    if (req.method === 'GET' && url.pathname === '/apple-touch-icon.png') return await serveFile(res, 'apple-touch-icon.png', 'image/png');
+    if (req.method === 'GET' && url.pathname === '/icon-192.png') return await serveFile(res, 'icon-192.png', 'image/png');
+    if (req.method === 'GET' && url.pathname === '/icon-512.png') return await serveFile(res, 'icon-512.png', 'image/png');
+    if (req.method === 'GET' && url.pathname === '/manifest.webmanifest') return await serveFile(res, 'manifest.webmanifest', 'application/manifest+json; charset=utf-8');
     if (req.method === 'GET' && url.pathname === '/api/health') return json(res, 200, { ok: true });
     if (req.method === 'POST' && url.pathname === '/api/scan') {
       const input = await readJson(req);
