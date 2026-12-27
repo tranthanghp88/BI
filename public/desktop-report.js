@@ -94,49 +94,6 @@
         <div class="table-scroll"><table><thead><tr><th scope="col">Ngành hàng</th><th scope="col">Hiện trong báo cáo</th></tr></thead>
         <tbody data-competition-list></tbody></table></div>
       </details>
-      <details data-roster hidden>
-        <summary>Danh sách nhân viên và ngành hàng hiển thị</summary>
-        <div class="roster-body">
-          <div class="roster-toolbar">
-            <label class="check-field"><input type="checkbox" name="useRoster"> Lọc theo danh sách nhập tay</label>
-            <label class="roster-default-target">Target siêu thị (triệu)
-              <input name="rosterStoreTarget" data-numeric="decimal" inputmode="decimal" placeholder="Nhập Target tháng siêu thị">
-            </label>
-            <label class="roster-default-target">Tỉ trọng target (%)
-              <input name="rosterExpectedPercent" data-numeric="decimal" inputmode="decimal" value="120" placeholder="120">
-            </label>
-            <label class="roster-default-target">Target cá nhân chung (triệu)
-              <input name="rosterDefaultTarget" data-numeric="decimal" inputmode="decimal" placeholder="Nhập 1 lần tự điền tất cả NV">
-            </label>
-          </div>
-          <details class="roster-subpanel">
-            <summary>Danh sách NV</summary>
-            <div class="roster-person-head"><span>Mã NV (User)</span><span>Họ tên</span><span>Target cá nhân</span><span></span><span></span></div>
-            <div data-roster-people></div>
-          </details>
-          <details class="roster-subpanel" data-roster-matrix-panel>
-            <summary>Danh sách NH &amp; Phân bổ Target theo NV</summary>
-            <div class="roster-matrix-bar">
-              <span class="roster-matrix-hint">Nhập Target ST và Target từng NV · Bấm Chia đều để tự chia đều Target ST cho tất cả NV · Hỗ trợ dán từ Excel (Ctrl+V).</span>
-              <div class="roster-matrix-tools">
-                <button type="button" class="button secondary roster-mini-btn" data-matrix-add-cat>+ Thêm NH</button>
-                <button type="button" class="button secondary roster-mini-btn" data-matrix-divide-all>Chia đều tất cả theo Target ST</button>
-                <button type="button" class="button secondary roster-mini-btn" data-matrix-clear-overrides>Xóa target NV</button>
-              </div>
-            </div>
-            <div class="roster-matrix-scroll">
-              <table class="roster-matrix-table">
-                <thead data-roster-matrix-head></thead>
-                <tbody data-roster-categories></tbody>
-              </table>
-            </div>
-          </details>
-          <div class="roster-actions">
-            <button type="button" class="button secondary" data-save-roster>Lưu danh sách</button>
-          </div>
-          <p role="status" data-roster-status></p>
-        </div>
-      </details>
       <div class="action-buttons"><button class="button primary" type="submit" value="preview">Xem trước</button>
         <button class="button secondary" type="submit" value="png">Tải ảnh</button>
         <button class="button secondary" type="submit" value="excel">Tải Excel</button>
@@ -145,9 +102,68 @@
       <div class="table-scroll"><canvas hidden aria-label="Xem trước báo cáo"></canvas></div>
     </form>`;
   scanCard.after(panel);
+  const rosterDialog = document.createElement('dialog');
+  rosterDialog.id = 'rosterDialog';
+  rosterDialog.className = 'roster-dialog dashboard';
+  rosterDialog.setAttribute('aria-labelledby', 'rosterDialogTitle');
+  rosterDialog.innerHTML = `
+    <div class="guide-heading roster-dialog-heading">
+      <div class="roster-dialog-head-main">
+        <h2 id="rosterDialogTitle">Danh sách nhân viên và ngành hàng hiển thị</h2>
+        <div class="roster-shop-picker">
+          <label>Siêu thị thiết lập
+            <select data-roster-shop-select aria-label="Chọn siêu thị để thiết lập danh sách NV và NH"></select>
+          </label>
+          <span class="roster-shop-badge" data-roster-shop-badge></span>
+        </div>
+      </div>
+      <form method="dialog"><button class="button secondary" type="submit">Đóng</button></form>
+    </div>
+    <div class="roster-body" data-roster>
+      <div class="roster-toolbar">
+        <label class="check-field"><input type="checkbox" name="useRoster"> Lọc theo danh sách nhập tay</label>
+        <label class="roster-default-target">Target siêu thị (triệu)
+          <input name="rosterStoreTarget" data-numeric="decimal" inputmode="decimal" placeholder="Nhập Target tháng siêu thị">
+        </label>
+        <label class="roster-default-target">Tỉ trọng target (%)
+          <input name="rosterExpectedPercent" data-numeric="decimal" inputmode="decimal" value="120" placeholder="120">
+        </label>
+        <label class="roster-default-target">Target cá nhân chung (triệu)
+          <input name="rosterDefaultTarget" data-numeric="decimal" inputmode="decimal" placeholder="Nhập 1 lần tự điền tất cả NV">
+        </label>
+      </div>
+      <details class="roster-subpanel" open>
+        <summary>Danh sách NV</summary>
+        <div class="roster-person-head"><span>Mã NV (User)</span><span>Họ tên</span><span>Target cá nhân</span><span></span><span></span></div>
+        <div data-roster-people></div>
+      </details>
+      <details class="roster-subpanel" open data-roster-matrix-panel>
+        <summary>Danh sách NH &amp; Phân bổ Target theo NV</summary>
+        <div class="roster-matrix-bar">
+          <span class="roster-matrix-hint">Nhập Target ST và Target từng NV · Bấm Chia đều để tự chia đều Target ST cho tất cả NV · Hỗ trợ dán từ Excel (Ctrl+V).</span>
+          <div class="roster-matrix-tools">
+            <select class="roster-copy-select" data-matrix-copy-shop aria-label="Copy tên ngành hàng từ kho khác" hidden></select>
+            <button type="button" class="button secondary roster-mini-btn" data-matrix-add-cat>+ Thêm NH</button>
+            <button type="button" class="button secondary roster-mini-btn" data-matrix-divide-all>Chia đều tất cả theo Target ST</button>
+            <button type="button" class="button secondary roster-mini-btn" data-matrix-clear-overrides>Xóa target NV</button>
+          </div>
+        </div>
+        <div class="roster-matrix-scroll">
+          <table class="roster-matrix-table">
+            <thead data-roster-matrix-head></thead>
+            <tbody data-roster-categories></tbody>
+          </table>
+        </div>
+      </details>
+      <div class="roster-actions">
+        <button type="button" class="button primary" data-save-roster>Lưu danh sách</button>
+        <p role="status" data-roster-status></p>
+      </div>
+    </div>`;
+  panel.after(rosterDialog);
   panel.querySelector('.action-buttons').append($('saveHistoryBtn'));
   const form = panel.querySelector('form');
-  const field = name => form.elements.namedItem(name);
+  const field = name => form.elements.namedItem(name) || rosterDialog.querySelector(`[name="${name}"]`);
   const dayGoal = field('dayGoal');
   const realtimeTarget = field('realtime_target');
   const realtimeMonth = field('realtime_monthlyTarget');
@@ -257,8 +273,15 @@
   let cloudOverview = false;
   const competition = panel.querySelector('[data-competition-list]');
   let categoryAliases = {};
-  const rosterStorage = 'bi-manual-roster-v2:';
+  const rosterStorage = 'bi-manual-roster-v3:';
+  const legacyRosterStorage = 'bi-manual-roster-v2:';
   let rosterOwner = null;
+  let rosterShopCode = '';
+  let rosterShopName = '';
+  let editingRosterShopCode = '';
+  let rosterShopChoices = [];
+  let rosterStore = null;
+  let defaultBoundShop = '';
   let roster = [];
   let rosterCategories = [];
   let rosterStoreTarget = null;
@@ -267,18 +290,22 @@
   let rosterLocal;
   let rosterEdited = false;
   let rosterVersion = 0;
-  const rosterEditor = panel.querySelector('[data-roster]');
+  const rosterDialogBtn = $('rosterDialogBtn');
+  const rosterEditor = rosterDialog.querySelector('[data-roster]');
+  const rosterShopSelect = rosterDialog.querySelector('[data-roster-shop-select]');
+  const rosterShopBadge = rosterDialog.querySelector('[data-roster-shop-badge]');
   const rosterStatus = rosterEditor.querySelector('[data-roster-status]');
   const rosterSave = rosterEditor.querySelector('[data-save-roster]');
   const rosterStoreTargetInput = field('rosterStoreTarget');
   const rosterExpectedPercentInput = field('rosterExpectedPercent');
   const rosterDefaultTarget = field('rosterDefaultTarget');
-  const rosterPeopleList = panel.querySelector('[data-roster-people]');
-  const rosterMatrixHead = panel.querySelector('[data-roster-matrix-head]');
-  const rosterCategoryList = panel.querySelector('[data-roster-categories]');
-  const rosterMatrixAddBtn = panel.querySelector('[data-matrix-add-cat]');
-  const rosterMatrixDivideAllBtn = panel.querySelector('[data-matrix-divide-all]');
-  const rosterMatrixClearBtn = panel.querySelector('[data-matrix-clear-overrides]');
+  const rosterPeopleList = rosterEditor.querySelector('[data-roster-people]');
+  const rosterMatrixHead = rosterEditor.querySelector('[data-roster-matrix-head]');
+  const rosterCategoryList = rosterEditor.querySelector('[data-roster-categories]');
+  const rosterMatrixCopySelect = rosterEditor.querySelector('[data-matrix-copy-shop]');
+  const rosterMatrixAddBtn = rosterEditor.querySelector('[data-matrix-add-cat]');
+  const rosterMatrixDivideAllBtn = rosterEditor.querySelector('[data-matrix-divide-all]');
+  const rosterMatrixClearBtn = rosterEditor.querySelector('[data-matrix-clear-overrides]');
   function draftRosterPeople() {
     const people = [];
     const seen = new Set();
@@ -393,6 +420,7 @@
     }
   });
   rosterExpectedPercentInput.addEventListener('input', () => {
+    if (normalizeShopCodeKey(editingRosterShopCode) !== normalizeShopCodeKey(rosterShopCode)) return;
     const val = parseReportNumber(rosterExpectedPercentInput.value);
     if (Number.isFinite(val) && val > 0) {
       field('expectedPercent').value = formatInputNumber(val);
@@ -635,6 +663,23 @@
       addRosterCategory({}, null, people);
     }
   }
+  rosterMatrixCopySelect.addEventListener('change', () => {
+    const sourceCode = rosterMatrixCopySelect.value;
+    rosterMatrixCopySelect.value = '';
+    if (!sourceCode) return;
+    const sourceRoster = sourceCode === '__DEFAULT__'
+      ? rosterStore?.default
+      : rosterStore?.byShop?.[sourceCode];
+    const sourceCats = (sourceRoster?.categories || []).map(c => c.name).filter(Boolean);
+    if (!sourceCats.length) return;
+    const people = draftRosterPeople();
+    renderMatrixHeader(people);
+    rosterCategoryList.replaceChildren();
+    for (const catName of sourceCats) addRosterCategory({ name: catName }, null, people);
+    rosterEdited = true;
+    const sourceLabel = sourceCode === '__DEFAULT__' ? (defaultBoundShop ? `kho ${defaultBoundShop}` : 'danh sách cũ') : `kho ${sourceCode}`;
+    rosterStatus.textContent = `Đã sao chép ${sourceCats.length} ngành hàng từ ${sourceLabel} (chỉ tên NH). Nhập Target rồi bấm Lưu danh sách.`;
+  });
   rosterMatrixAddBtn.onclick = () => {
     rosterEdited = true;
     addRosterCategory().focus();
@@ -723,20 +768,164 @@
     };
   }
 
+  function emptyRoster() {
+    return { expectedPercent: 120, rows: [], categories: [], enabled: false };
+  }
+
+  function normalizeShopCodeKey(code) {
+    return String(code || '').normalize('NFKC').trim().toUpperCase();
+  }
+
+  function normalizeRosterStore(value) {
+    if (!value || typeof value !== 'object') return null;
+    if (value.version === 2 && value.byShop && typeof value.byShop === 'object' && !Array.isArray(value.byShop)) {
+      const byShop = {};
+      for (const [code, entry] of Object.entries(value.byShop)) {
+        const key = normalizeShopCodeKey(code);
+        const parsed = rosterData(entry);
+        if (key && parsed) byShop[key] = parsed;
+      }
+      const fallback = value.default ? rosterData(value.default) : null;
+      return { version: 2, byShop, ...(fallback ? { default: fallback } : {}) };
+    }
+    const legacy = rosterData(value);
+    if (legacy) return { version: 2, byShop: {}, default: legacy };
+    return null;
+  }
+
+  function resolveShopRoster(store, shopCode) {
+    if (!store) return emptyRoster();
+    const key = normalizeShopCodeKey(shopCode);
+    if (key && store.byShop?.[key]) return store.byShop[key];
+    if (store.default && !Object.keys(store.byShop || {}).length) {
+      if (key && !defaultBoundShop) defaultBoundShop = key;
+      if (!key || key === defaultBoundShop) return store.default;
+    }
+    return emptyRoster();
+  }
+
+  function hasAnyStoreData(store) {
+    if (!store) return false;
+    const check = item => Boolean(item && (item.rows?.length || item.categories?.length || Number.isFinite(item.storeTarget)));
+    return check(store.default) || Object.values(store.byShop || {}).some(check);
+  }
+
   function readStoredRoster() {
     try {
-      const stored = JSON.parse(localStorage.getItem(rosterStorage + rosterOwner) || 'null');
-      const data = rosterData(stored);
-      return data ? { data, sync: stored.sync } : null;
+      const storedV3 = JSON.parse(localStorage.getItem(rosterStorage + rosterOwner) || 'null');
+      const parsedV3 = normalizeRosterStore(storedV3);
+      if (parsedV3) return { store: parsedV3, sync: storedV3.sync };
+      const storedV2 = JSON.parse(localStorage.getItem(legacyRosterStorage + rosterOwner) || 'null');
+      const parsedV2 = normalizeRosterStore(storedV2);
+      return parsedV2 ? { store: parsedV2, sync: storedV2.sync } : null;
     } catch { return null; }
   }
 
-  function cacheRoster(data, sync) {
-    rosterLocal = { data, sync };
+  function cacheRoster(store, sync) {
+    rosterStore = store;
+    rosterLocal = { store, sync };
     try {
-      localStorage.setItem(rosterStorage + rosterOwner, JSON.stringify({ ...data, sync }));
+      localStorage.setItem(rosterStorage + rosterOwner, JSON.stringify({ ...store, sync }));
       return true;
     } catch { return false; }
+  }
+
+  function refreshCopyShopOptions() {
+    if (!rosterMatrixCopySelect) return;
+    const current = normalizeShopCodeKey(editingRosterShopCode || rosterShopCode);
+    const nameByCode = new Map(rosterShopChoices.map(s => [normalizeShopCodeKey(s.code), s.name]));
+    const others = Object.entries(rosterStore?.byShop || {})
+      .filter(([code, entry]) => code !== current && entry?.categories?.length > 0)
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    rosterMatrixCopySelect.replaceChildren(new Option('Copy tên NH từ kho khác…', ''));
+    if (rosterStore?.default?.categories?.length && !Object.keys(rosterStore?.byShop || {}).length && defaultBoundShop && defaultBoundShop !== current) {
+      rosterMatrixCopySelect.add(new Option(`Kho ${defaultBoundShop} (${rosterStore.default.categories.length} NH)`, '__DEFAULT__'));
+    }
+    for (const [code, entry] of others) {
+      const shopNameText = nameByCode.get(code);
+      rosterMatrixCopySelect.add(new Option(`Kho ${code}${shopNameText ? ' · ' + shopNameText : ''} (${entry.categories.length} NH)`, code));
+    }
+    rosterMatrixCopySelect.hidden = rosterMatrixCopySelect.options.length <= 1;
+  }
+
+  function populateRosterShopSelect() {
+    if (!rosterShopSelect) return;
+    const byCode = new Map();
+    for (const item of rosterShopChoices) {
+      const code = normalizeShopCodeKey(item?.code);
+      if (code) byCode.set(code, String(item.name || '').trim());
+    }
+    const activeCode = normalizeShopCodeKey(rosterShopCode);
+    if (activeCode && !byCode.has(activeCode)) byCode.set(activeCode, rosterShopName || '');
+    for (const code of Object.keys(rosterStore?.byShop || {})) {
+      if (!byCode.has(code)) byCode.set(code, '');
+    }
+    const sorted = [...byCode.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+    rosterShopSelect.replaceChildren();
+    if (!sorted.length) {
+      rosterShopSelect.add(new Option('Chưa có siêu thị — Thêm trong Nhập Data Siêu thị', ''));
+      rosterShopSelect.disabled = true;
+      editingRosterShopCode = '';
+    } else {
+      rosterShopSelect.disabled = false;
+      for (const [code, name] of sorted) {
+        const saved = rosterStore?.byShop?.[code] || (code === defaultBoundShop ? rosterStore?.default : null);
+        const tag = saved && (saved.rows?.length || saved.categories?.length)
+          ? ` (${saved.rows?.length || 0} NV, ${saved.categories?.length || 0} NH)`
+          : '';
+        rosterShopSelect.add(new Option(`${code}${name ? ' — ' + name : ''}${tag}`, code));
+      }
+      const target = byCode.has(normalizeShopCodeKey(editingRosterShopCode))
+        ? normalizeShopCodeKey(editingRosterShopCode)
+        : (byCode.has(activeCode) ? activeCode : sorted[0][0]);
+      editingRosterShopCode = target;
+      rosterShopSelect.value = target;
+    }
+  }
+
+  async function refreshRosterShopChoices() {
+    if (!rosterOwner || !globalThis.BIAccount?.readShops) return;
+    const owner = rosterOwner;
+    try {
+      const rows = await BIAccount.readShops(owner);
+      if (owner !== rosterOwner || !Array.isArray(rows)) return;
+      rosterShopChoices = rows.map(s => ({ code: normalizeShopCodeKey(s.code), name: String(s.name || '').trim() })).filter(s => s.code);
+      const prevEditing = editingRosterShopCode;
+      populateRosterShopSelect();
+      if (editingRosterShopCode && editingRosterShopCode !== prevEditing && !rosterEdited) {
+        renderRosterForm(resolveShopRoster(rosterStore, editingRosterShopCode));
+      }
+      updateRosterShopUi();
+    } catch { /* Keep cached shop choices if offline. */ }
+  }
+
+  function updateRosterShopUi() {
+    const loggedIn = Boolean(rosterOwner);
+    rosterDialogBtn?.classList.toggle('hidden', !loggedIn);
+    const activeCode = normalizeShopCodeKey(rosterShopCode);
+    if (rosterDialogBtn) {
+      if (activeCode) {
+        const summary = (roster.length || rosterCategories.length)
+          ? ` (${activeCode} · ${roster.length} NV, ${rosterCategories.length} NH)`
+          : ` (Kho ${activeCode})`;
+        rosterDialogBtn.textContent = `Danh sách NV & NH${summary}`;
+      } else {
+        rosterDialogBtn.textContent = 'Danh sách NV & NH hiển thị';
+      }
+    }
+    populateRosterShopSelect();
+    const editCode = normalizeShopCodeKey(editingRosterShopCode);
+    if (rosterShopBadge) {
+      rosterShopBadge.classList.toggle('is-missing', !editCode);
+      if (!editCode) {
+        rosterShopBadge.textContent = 'Chưa có siêu thị nào — Hãy thêm siêu thị trong "Nhập Data Siêu thị" trước.';
+      } else if (editCode === activeCode) {
+        rosterShopBadge.textContent = 'Đang chọn ở màn hình chính';
+      } else {
+        rosterShopBadge.textContent = `Lưu riêng cho kho ${editCode} (sẽ tự áp dụng khi chọn kho ${editCode} ngoài màn hình chính)`;
+      }
+    }
+    refreshCopyShopOptions();
   }
 
   function rosterLookup() {
@@ -853,13 +1042,16 @@
     canvas.hidden = true;
   }
 
-  function renderRoster(data) {
-    applyRoster(data);
-    field('useRoster').checked = rosterEnabled;
-    rosterStoreTargetInput.value = formatInputNumber(rosterStoreTarget);
-    rosterExpectedPercentInput.value = formatInputNumber(rosterExpectedPercent);
+  function renderRosterForm(data) {
+    const peopleRows = data?.rows ?? [];
+    const catRows = data?.categories ?? [];
+    const stTarget = Number.isFinite(data?.storeTarget) ? data.storeTarget : null;
+    const expPct = Number.isFinite(data?.expectedPercent) && data.expectedPercent > 0 ? data.expectedPercent : 120;
+    field('useRoster').checked = data?.enabled === true;
+    rosterStoreTargetInput.value = formatInputNumber(stTarget);
+    rosterExpectedPercentInput.value = formatInputNumber(expPct);
     const targetCounts = new Map();
-    for (const person of roster) {
+    for (const person of peopleRows) {
       if (Number.isFinite(person.target)) targetCounts.set(person.target, (targetCounts.get(person.target) || 0) + 1);
     }
     const commonTarget = [...targetCounts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
@@ -867,21 +1059,59 @@
     rosterPeopleList.replaceChildren();
     rosterCategoryList.replaceChildren();
     if (rosterOwner) {
-      for (const person of roster) addRosterPerson(person, null, { defaultTarget: commonTarget, syncMatrix: false });
-      if (!roster.length) addRosterPerson({}, null, { syncMatrix: false });
+      for (const person of peopleRows) addRosterPerson(person, null, { defaultTarget: commonTarget, syncMatrix: false });
+      if (!peopleRows.length) addRosterPerson({}, null, { syncMatrix: false });
       const people = draftRosterPeople();
       renderMatrixHeader(people);
-      for (const item of rosterCategories) addRosterCategory(item, null, people);
-      if (!rosterCategories.length) addRosterCategory({}, null, people);
+      for (const item of catRows) addRosterCategory(item, null, people);
+      if (!catRows.length) addRosterCategory({}, null, people);
     } else {
       rosterMatrixHead.replaceChildren();
     }
-    if (Number.isFinite(rosterStoreTarget)) {
+  }
+
+  function renderRoster(data, { overwriteStoreTarget = false, updateForm = true } = {}) {
+    applyRoster(data);
+    if (updateForm) renderRosterForm(data);
+    if (overwriteStoreTarget) {
+      field('store_target').value = formatInputNumber(rosterStoreTarget);
+      realtimeMonth.value = formatInputNumber(rosterStoreTarget);
+    } else if (Number.isFinite(rosterStoreTarget)) {
       if (!field('store_target').value.trim()) field('store_target').value = formatInputNumber(rosterStoreTarget);
       if (!realtimeMonth.value.trim()) realtimeMonth.value = formatInputNumber(rosterStoreTarget);
     }
+    updateRosterShopUi();
     showTargetAllocation();
     recalculateDerivedFields();
+  }
+
+  function clearReportWorkspace() {
+    categoryAliases = {};
+    realtimeSourceTarget = null;
+    hasOverview = false;
+    cloudOverview = false;
+    for (const kind of Object.keys(columns)) tbody(kind).replaceChildren();
+    for (const kind of ['store', 'realtime']) {
+      for (const key of Object.keys(totals[kind])) {
+        const input = field(`${kind}_${key}`);
+        if (input) { input.value = ''; delete input.dataset.automatic; }
+      }
+    }
+    realtimeMonth.value = '';
+    field('realtimeTime').value = '';
+    dayGoal.value = '';
+    delete dayGoal.dataset.automatic;
+    realtimeTarget.value = '';
+    delete realtimeTarget.dataset.automatic;
+    field('weekGoal').value = '';
+    field('weekDaily').value = '';
+    canvas.hidden = true;
+    const output = panel.querySelector('[data-overview-status]');
+    if (output) output.textContent = '';
+    detailUserFilter.value = '';
+    detailCategoryFilter.value = '';
+    showCompetition(capture());
+    refreshDetailFilters();
   }
 
   async function syncRoster() {
@@ -898,26 +1128,30 @@
         rosterStatus.textContent = 'Bấm Lưu danh sách để đồng bộ các chỉnh sửa.';
         return;
       }
-      const remote = rosterData(raw);
+      const remote = normalizeRosterStore(raw);
       if (raw !== null && !remote) throw new Error('Danh sách đã lưu không hợp lệ.');
-      const hasLocalData = Boolean(local?.data.rows.length || local?.data.categories.length);
+      const hasLocalData = hasAnyStoreData(local?.store);
       if (remote) {
-        const matches = JSON.stringify(remote) === JSON.stringify(local?.data);
+        const matches = JSON.stringify(remote) === JSON.stringify(local?.store);
         if (!matches && (local?.sync === 'pending' || (!local?.sync && hasLocalData))) {
           rosterStatus.textContent = 'Danh sách trên thiết bị khác bản tài khoản. Bấm Lưu danh sách nếu muốn cập nhật tài khoản bằng bản này.';
           return;
         }
+        cacheRoster(remote, 'cloud');
         if (!matches) {
-          renderRoster(remote);
+          const sameAsActive = !rosterDialog.open || normalizeShopCodeKey(editingRosterShopCode) === normalizeShopCodeKey(rosterShopCode);
+          renderRoster(resolveShopRoster(remote, rosterShopCode), { updateForm: sameAsActive });
+          if (!sameAsActive) renderRosterForm(resolveShopRoster(remote, editingRosterShopCode));
           const latest = capture();
           if (applyRosterToData(latest, { overwriteTarget: false })) restore(latest);
+        } else {
+          updateRosterShopUi();
         }
-        cacheRoster(remote, 'cloud');
         rosterStatus.textContent = 'Đã tải danh sách từ tài khoản.';
       } else if (local?.sync !== 'cloud' && (hasLocalData || local?.sync === 'pending')) {
-        await BIAccount.saveRoster(owner, local.data);
+        await BIAccount.saveRoster(owner, local.store);
         if (version !== rosterVersion) return;
-        cacheRoster(local.data, 'cloud');
+        cacheRoster(local.store, 'cloud');
         rosterStatus.textContent = 'Đã đồng bộ danh sách cũ vào tài khoản.';
       } else {
         rosterStatus.textContent = hasLocalData ? 'Bấm Lưu danh sách để đồng bộ lại bản trên thiết bị.' : '';
@@ -930,8 +1164,38 @@
   }
 
   rosterEditor.addEventListener('input', () => { rosterEdited = true; });
-  rosterEditor.addEventListener('toggle', () => { if (rosterEditor.open) syncRoster(); });
-  window.addEventListener('focus', () => { if (rosterEditor.open) syncRoster(); });
+  rosterShopSelect?.addEventListener('change', () => {
+    const nextCode = normalizeShopCodeKey(rosterShopSelect.value);
+    if (nextCode === normalizeShopCodeKey(editingRosterShopCode)) return;
+    if (rosterEdited && !confirm(`Bạn có chỉnh sửa chưa lưu ở kho ${editingRosterShopCode || 'hiện tại'}. Đổi sang kho ${nextCode} sẽ bỏ thay đổi chưa lưu. Tiếp tục?`)) {
+      rosterShopSelect.value = editingRosterShopCode;
+      return;
+    }
+    editingRosterShopCode = nextCode;
+    rosterEdited = false;
+    renderRosterForm(resolveShopRoster(rosterStore, editingRosterShopCode));
+    rosterStatus.textContent = '';
+    updateRosterShopUi();
+  });
+  rosterDialogBtn?.addEventListener('click', () => {
+    if (!rosterOwner) return;
+    const active = globalThis.BIGetActiveShop?.();
+    if (active) { rosterShopCode = active.code || ''; rosterShopName = active.name || ''; }
+    editingRosterShopCode = normalizeShopCodeKey(rosterShopCode) || editingRosterShopCode;
+    rosterEdited = false;
+    updateRosterShopUi();
+    renderRosterForm(resolveShopRoster(rosterStore, editingRosterShopCode));
+    rosterStatus.textContent = '';
+    rosterDialog.showModal();
+    refreshRosterShopChoices();
+    syncRoster();
+  });
+  rosterDialog.addEventListener('close', () => {
+    rosterEdited = false;
+    editingRosterShopCode = normalizeShopCodeKey(rosterShopCode);
+    updateRosterShopUi();
+  });
+  window.addEventListener('focus', () => { if (rosterDialog.open) syncRoster(); });
   window.addEventListener('online', syncRoster);
   document.addEventListener('bi:account-changed', event => {
     if (event.detail === rosterOwner) return;
@@ -939,12 +1203,36 @@
     rosterVersion++;
     rosterEdited = false;
     rosterLocal = rosterOwner ? readStoredRoster() : null;
-    rosterEditor.hidden = !rosterOwner;
+    rosterStore = rosterLocal?.store || null;
+    rosterShopChoices = [];
+    defaultBoundShop = '';
+    const active = globalThis.BIGetActiveShop?.();
+    rosterShopCode = active?.code || '';
+    rosterShopName = active?.name || '';
+    editingRosterShopCode = normalizeShopCodeKey(rosterShopCode);
+    if (!rosterOwner && rosterDialog.open) rosterDialog.close();
     rosterSave.disabled = false;
-    renderRoster(rosterLocal?.data);
+    renderRoster(resolveShopRoster(rosterStore, rosterShopCode));
     rosterStatus.textContent = '';
     updateType();
-    queueMicrotask(syncRoster);
+    queueMicrotask(() => {
+      syncRoster();
+      refreshRosterShopChoices();
+    });
+  });
+  document.addEventListener('bi:shop-renamed', async event => {
+    const from = normalizeShopCodeKey(event.detail?.from);
+    const to = normalizeShopCodeKey(event.detail?.to);
+    if (!rosterOwner || !from || !to || from === to || !rosterStore?.byShop?.[from]) return;
+    const nextByShop = { ...rosterStore.byShop, [to]: rosterStore.byShop[from] };
+    delete nextByShop[from];
+    const nextStore = { version: 2, byShop: nextByShop, ...(rosterStore.default ? { default: rosterStore.default } : {}) };
+    cacheRoster(nextStore, 'pending');
+    try {
+      await BIAccount.saveRoster(rosterOwner, nextStore);
+      cacheRoster(nextStore, 'cloud');
+    } catch { /* Will retry on next save. */ }
+    updateRosterShopUi();
   });
   rosterSave.onclick = async () => {
     if (!rosterOwner || rosterSave.disabled) return;
@@ -1023,36 +1311,60 @@
       rosterStatus.textContent = 'Nhập ít nhất một nhân viên và một ngành hàng để bật bộ lọc.';
       return;
     }
+    const shopCode = normalizeShopCodeKey(editingRosterShopCode || rosterShopSelect?.value || rosterShopCode || globalThis.BIGetActiveShop?.().code);
+    if (!shopCode) {
+      rosterStatus.textContent = 'Chưa có siêu thị nào được chọn. Hãy thêm siêu thị trong "Nhập Data Siêu thị" trước.';
+      return;
+    }
     const owner = rosterOwner;
     const version = rosterVersion;
-    const data = {
+    const isActiveMainShop = shopCode === normalizeShopCodeKey(rosterShopCode);
+    const shopData = {
       ...(Number.isFinite(storeTarget) ? { storeTarget } : {}),
       expectedPercent,
       rows: entries,
       categories,
       enabled: field('useRoster').checked,
     };
-    const saved = cacheRoster(data, 'pending');
-    applyRoster(data);
-    const latest = capture();
-    latest.goals.expectedPercent = formatInputNumber(expectedPercent);
-    if (applyRosterToData(latest, { overwriteTarget: true, includeMissing: data.enabled })) {
-      restore(latest);
+    const nextByShop = { ...(rosterStore?.byShop || {}) };
+    if (rosterStore?.default && defaultBoundShop && defaultBoundShop !== shopCode && !nextByShop[defaultBoundShop]) {
+      nextByShop[defaultBoundShop] = rosterStore.default;
     }
-    showTargetAllocation();
-    recalculateDerivedFields();
+    nextByShop[shopCode] = shopData;
+    const nextStore = { version: 2, byShop: nextByShop };
+    const saved = cacheRoster(nextStore, 'pending');
+    if (isActiveMainShop) {
+      applyRoster(shopData);
+      const latest = capture();
+      latest.goals.expectedPercent = formatInputNumber(expectedPercent);
+      if (applyRosterToData(latest, { overwriteTarget: true, includeMissing: shopData.enabled })) {
+        restore(latest);
+      }
+      showTargetAllocation();
+      recalculateDerivedFields();
+    }
+    updateRosterShopUi();
     rosterEdited = false;
     rosterSave.disabled = true;
-    rosterStatus.textContent = 'Đang đồng bộ danh sách…';
+    rosterStatus.textContent = `Đang đồng bộ danh sách kho ${shopCode}…`;
     try {
-      await BIAccount.saveRoster(owner, data);
+      const remoteRaw = await BIAccount.readRoster(owner).catch(() => null);
+      const remoteStore = normalizeRosterStore(remoteRaw);
+      const mergedStore = {
+        version: 2,
+        byShop: { ...(remoteStore?.byShop || {}), ...(nextStore.byShop || {}), [shopCode]: shopData },
+      };
+      await BIAccount.saveRoster(owner, mergedStore);
       if (version !== rosterVersion) return;
-      cacheRoster(data, 'cloud');
-      rosterStatus.textContent = data.enabled ? `Đã đồng bộ danh sách và bật bộ lọc cho ${entries.length} nhân viên.` :
-        'Đã đồng bộ danh sách. Bộ lọc đang tắt.';
+      cacheRoster(mergedStore, 'cloud');
+      updateRosterShopUi();
+      rosterStatus.textContent = shopData.enabled
+        ? `Đã đồng bộ danh sách kho ${shopCode} (${entries.length} NV, ${categories.length} NH).`
+        : `Đã đồng bộ danh sách kho ${shopCode}. Bộ lọc đang tắt.`;
     } catch {
-      if (version === rosterVersion) rosterStatus.textContent = saved ? 'Đã lưu trên thiết bị. Bấm Lưu danh sách để thử đồng bộ lại.' :
-        'Đã áp dụng trong phiên này. Bấm Lưu danh sách để thử lưu lại.';
+      if (version === rosterVersion) rosterStatus.textContent = saved
+        ? `Đã lưu kho ${shopCode} trên thiết bị. Bấm Lưu danh sách để thử đồng bộ lại.`
+        : 'Đã áp dụng trong phiên này. Bấm Lưu danh sách để thử lưu lại.';
     } finally {
       if (version === rosterVersion) rosterSave.disabled = false;
     }
@@ -1377,8 +1689,26 @@
       recalculateDerivedFields();
     });
   }
-  document.addEventListener('bi:shop-changed', () => {
-    recalculateDerivedFields();
+  document.addEventListener('bi:shop-changed', event => {
+    const detail = event.detail || {};
+    const nextCode = normalizeShopCodeKey(detail.code);
+    const prevCode = normalizeShopCodeKey(detail.prevCode);
+    const switchedShop = Boolean(prevCode && nextCode !== prevCode);
+    rosterShopCode = nextCode;
+    rosterShopName = detail.name || '';
+    if (!rosterDialog.open) editingRosterShopCode = nextCode;
+    if (switchedShop) clearReportWorkspace();
+    if (rosterOwner) {
+      if (!rosterDialog.open) rosterEdited = false;
+      renderRoster(resolveShopRoster(rosterStore, rosterShopCode), {
+        overwriteStoreTarget: switchedShop,
+        updateForm: !rosterDialog.open,
+      });
+      if (!rosterDialog.open) rosterStatus.textContent = '';
+    } else {
+      updateRosterShopUi();
+      recalculateDerivedFields();
+    }
   });
   tbody('people').addEventListener('input', event => {
     const tr = event.target.closest('tr');
@@ -1999,14 +2329,35 @@
       const fallbackTarget = personId ? resolveCategoryPersonalTarget(cat, personId) : null;
       return [fallbackTarget, null, null];
     };
+    const remainingLabel = (target, actual) => Number.isFinite(target) && Number.isFinite(actual)
+      ? (target > 0 && actual >= target ? 'Đạt' : roundAmount(target - actual))
+      : null;
     const nameOf = person => [person.id, person.name].filter(Boolean).join(' - ');
-    const cards = people.map(person => ({ blocks: [
-      section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', '% trả chậm'],
-        [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate)]], [2, 4]),
-      ...(labels.length ? [section('Thi đua ngành hàng', ['Ngành hàng', 'Target', 'Lũy kế', '% dự kiến'],
-        labels.map(label => [label, ...detailValues(person.id, label)]), [3])] : []),
-      ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
-    ] }));
+    const cards = people.map(person => {
+      const catEntries = labels.map((label, origIdx) => {
+        const [target, actual, projected] = detailValues(person.id, label);
+        return { label, origIdx, target, actual, remaining: remainingLabel(target, actual), projected };
+      });
+      catEntries.sort((a, b) =>
+        rank(b.projected) - rank(a.projected)
+        || rank(divide(b.actual, b.target)) - rank(divide(a.actual, a.target))
+        || a.origIdx - b.origIdx,
+      );
+      const achievedCount = catEntries.filter(item => Number.isFinite(item.projected) && item.projected >= 1).length;
+      const catBlock = labels.length
+        ? Object.assign(
+            section('Thi đua ngành hàng', ['Ngành hàng', 'Target', 'Lũy kế', 'Còn lại', '% dự kiến'],
+              catEntries.map(item => [item.label, item.target, item.actual, item.remaining, item.projected]), [4]),
+            { badge: { text: `Đạt ${achievedCount}/${labels.length} NH`, good: achievedCount / labels.length >= 0.5 } },
+          )
+        : null;
+      return { blocks: [
+        section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', 'Tỉ trọng trả chậm'],
+          [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate)]], [2, 4]),
+        ...(catBlock ? [catBlock] : []),
+        ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
+      ] };
+    });
     const includeShop = Array.from(shops.values()).some(row => Number.isFinite(row.actual) || Number.isFinite(row.target));
     const headings = people.map(nameOf);
     if (includeShop) headings.push('Tổng siêu thị');
@@ -2133,7 +2484,7 @@
       section('Ngành hàng siêu thị lũy kế', ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'],
         monthlyCategories.map((row, index) => {
           const remaining = Number.isFinite(row.target) && Number.isFinite(row.actual)
-            ? (row.target > 0 && row.actual >= row.target ? 'Đã về số' : roundAmount(row.target - row.actual))
+            ? (row.target > 0 && row.actual >= row.target ? 'Đạt' : roundAmount(row.target - row.actual))
             : null;
           return [index + 1, row.name, row.target, row.actual, remaining, divide(row.actual, row.target), pct(row.projected)];
         }), [5, 6]),
@@ -2155,13 +2506,11 @@
       if (!start) throw new Error('Nhập ngày bắt đầu tuần hợp lệ.');
       const end = new Date(start + 'T00:00:00Z');
       end.setUTCDate(end.getUTCDate() + 6);
-      blocks.push(section(`Mục tiêu tuần · ${displayDate(start)} – ${displayDate(end.toISOString().slice(0, 10))}`,
-        ['Mục tiêu doanh thu tuần', 'Doanh thu bình quân/ngày'], [[goal.weekGoal, goal.weekDaily]]));
-      const [year, month, day] = date.split('-').map(Number);
-      const days = new Date(Date.UTC(year, month, 0)).getUTCDate() - day;
-      const remaining = Number.isFinite(v.target) && Number.isFinite(v.actual) ? v.target - v.actual : null;
-      blocks.push(section('Mục tiêu còn lại đến cuối tháng', ['Cần đạt thêm', 'Số ngày còn lại', 'Bình quân/ngày'],
-        [[remaining, days, divide(remaining, days)]]));
+      blocks.push(Object.assign(
+        section(`Mục tiêu tuần · ${displayDate(start)} – ${displayDate(end.toISOString().slice(0, 10))}`,
+          ['Mục tiêu doanh thu tuần', 'Doanh thu bình quân/ngày'], [[goal.weekGoal, goal.weekDaily]]),
+        { accent: 'weekGoal' },
+      ));
     }
     return [{ name: titles.store, blocks, revenueSummary: 'store' }];
   }
@@ -2358,79 +2707,226 @@
       const total = weights.reduce((sum, w) => sum + w, 0);
       return weights.map(w => (blockWidth * w) / total);
     }
-    function drawDayGoalCard(block, left, blockWidth) {
+    function drawGoalCard(block, left, blockWidth) {
       const top = y;
       const cardHeight = 148;
       const [values] = block.rows;
       const headers = block.headers;
+      const themes = {
+        dayGoal: { g0: '#0b5d3b', g1: '#138252', bg: '#f2fbf6', div: '#bfe3ce', lbl: '#2d5a43', val0: '#085c37', val1: '#0f3d75', unit: '#476859', border: '#138252' },
+        weekGoal: { g0: '#103b78', g1: '#1f62bd', bg: '#f0f6ff', div: '#bdd4f4', lbl: '#274a7a', val0: '#0d3b7a', val1: '#0b5d3b', unit: '#49678e', border: '#1f62bd' },
+        monthRemain: { g0: '#8a4606', g1: '#c46a12', bg: '#fff8ee', div: '#eed1a8', lbl: '#734214', val0: '#8a3d04', val1: '#0d3b7a', unit: '#7a5938', border: '#c46a12' },
+      };
+      const theme = themes[block.accent] || themes.dayGoal;
       commands.push(() => {
         context.save();
         context.beginPath();
         context.roundRect(left, top, blockWidth, cardHeight, 14);
         context.clip();
         const headerGrad = context.createLinearGradient(left, top, left + blockWidth, top + 44);
-        headerGrad.addColorStop(0, '#0b5d3b');
-        headerGrad.addColorStop(1, '#138252');
+        headerGrad.addColorStop(0, theme.g0);
+        headerGrad.addColorStop(1, theme.g1);
         context.fillStyle = headerGrad;
         context.fillRect(left, top, blockWidth, 44);
         context.fillStyle = '#ffcf36';
         context.fillRect(left, top, 8, cardHeight);
-        context.fillStyle = '#f2fbf6';
+        context.fillStyle = theme.bg;
         context.fillRect(left + 8, top + 44, blockWidth - 8, cardHeight - 44);
         context.fillStyle = '#ffffff';
         context.font = '700 20px Segoe UI, sans-serif';
         context.textBaseline = 'top';
-        context.fillText(block.title.toLocaleUpperCase('vi'), left + 24, top + 11);
+        context.fillText(block.title.toLocaleUpperCase('vi'), left + 24, top + 11, blockWidth - 40);
         const colW = (blockWidth - 48) / Math.max(1, headers.length);
         headers.forEach((label, idx) => {
           const x = left + 28 + idx * colW;
           if (idx > 0) {
-            context.fillStyle = '#bfe3ce';
+            context.fillStyle = theme.div;
             context.fillRect(x - 16, top + 58, 2, 74);
           }
-          context.fillStyle = '#2d5a43';
+          context.fillStyle = theme.lbl;
           context.font = '700 16px Segoe UI, sans-serif';
           context.fillText(label, x, top + 56, colW - 24);
           const raw = values?.[idx];
-          const formatted = Number.isFinite(raw) ? formatInputNumber(roundAmount(raw)) : (raw || '—');
-          context.fillStyle = idx === 0 ? '#085c37' : '#0f3d75';
-          context.font = '700 40px Segoe UI, sans-serif';
-          const numText = formatted;
-          context.fillText(numText, x, top + 82, colW - 110);
-          if (Number.isFinite(raw)) {
-            const numW = Math.min(context.measureText(numText).width, colW - 110);
-            context.fillStyle = '#476859';
+          const formatted = Number.isFinite(raw) ? formatInputNumber(roundAmount(raw)) : (String(raw ?? '').trim() || '—');
+          const unitText = Number.isFinite(raw) ? (block.units?.[idx] ?? 'triệu') : '';
+          context.fillStyle = idx === 0 ? theme.val0 : theme.val1;
+          context.font = '700 38px Segoe UI, sans-serif';
+          const numLimit = unitText ? colW - 102 : colW - 28;
+          context.fillText(formatted, x, top + 83, numLimit);
+          if (unitText) {
+            const numW = Math.min(context.measureText(formatted).width, numLimit);
+            context.fillStyle = theme.unit;
             context.font = '600 18px Segoe UI, sans-serif';
-            context.fillText('triệu', x + numW + 10, top + 101);
+            context.fillText(unitText, x + numW + 10, top + 101);
           }
         });
         context.restore();
         context.beginPath();
         context.roundRect(left + 1, top + 1, blockWidth - 2, cardHeight - 2, 14);
-        context.strokeStyle = '#138252';
+        context.strokeStyle = theme.border;
         context.lineWidth = 2;
         context.stroke();
       });
       y += cardHeight + 16;
     }
     function drawBlock(block, left, blockWidth) {
-      if (block.accent === 'dayGoal') return drawDayGoalCard(block, left, blockWidth);
+      if (['dayGoal', 'weekGoal', 'monthRemain'].includes(block.accent)) return drawGoalCard(block, left, blockWidth);
       paint('#083a8d', left, y, blockWidth, 31);
       write(block.title, left + 10, y + 4, '#fff', 17, true);
       y += 31;
       drawRows(block, left, blockWidth, blockColumnWidths(block.headers, blockWidth));
       y += 13;
     }
-    function drawRows(block, left, blockWidth, widths = block.headers.map(() => blockWidth / block.headers.length), showHeaders = true) {
+    function drawPersonalHero(block, left, cardWidth, targetQueue) {
+      const top = y;
+      const heroHeight = 166;
+      const [values] = block.rows;
+      const [targetVal, actualVal, htRate, deferredVal, instRate] = values || [];
+      const isGood = Number.isFinite(htRate) ? htRate >= 1 : true;
+      const fmtNum = v => Number.isFinite(v) ? formatInputNumber(roundAmount(v)) : '—';
+      const fmtPct = v => Number.isFinite(v) ? formatInputNumber(Number((v * 100).toFixed(1))) + '%' : '—';
+      targetQueue.push(() => {
+        const bgGrad = context.createLinearGradient(left, top, left, top + heroHeight);
+        bgGrad.addColorStop(0, '#f3f8ff');
+        bgGrad.addColorStop(1, '#ffffff');
+        context.fillStyle = bgGrad;
+        context.fillRect(left, top, cardWidth, heroHeight);
+        context.fillStyle = '#d5e2f0';
+        context.fillRect(left, top + heroHeight - 1, cardWidth, 1);
+
+        // Donut chart for % HT Target
+        const cx = left + 78;
+        const cy = top + heroHeight / 2;
+        const radius = 50;
+        const ringWidth = 12;
+        context.beginPath();
+        context.arc(cx, cy, radius, 0, Math.PI * 2);
+        context.fillStyle = '#ffffff';
+        context.fill();
+        context.lineWidth = ringWidth;
+        context.strokeStyle = '#e2ebf5';
+        context.stroke();
+
+        if (Number.isFinite(htRate) && htRate > 0) {
+          const sweep = Math.min(1, htRate) * Math.PI * 2;
+          const arcGrad = context.createLinearGradient(cx - radius, cy - radius, cx + radius, cy + radius);
+          if (htRate >= 1) {
+            arcGrad.addColorStop(0, '#16a34a');
+            arcGrad.addColorStop(1, '#08783f');
+          } else {
+            arcGrad.addColorStop(0, '#ef4444');
+            arcGrad.addColorStop(1, '#bd2130');
+          }
+          context.save();
+          context.beginPath();
+          context.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + sweep);
+          context.strokeStyle = arcGrad;
+          context.lineWidth = ringWidth;
+          context.lineCap = 'round';
+          context.stroke();
+          context.restore();
+        }
+        context.save();
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillStyle = Number.isFinite(htRate) ? (isGood ? '#08783f' : '#bd2130') : '#546982';
+        context.font = '800 22px Segoe UI, sans-serif';
+        context.fillText(fmtPct(htRate), cx, cy - 8, radius * 1.65);
+        context.fillStyle = '#546982';
+        context.font = '700 10.5px Segoe UI, sans-serif';
+        context.fillText('% HT TARGET', cx, cy + 15, radius * 1.7);
+        context.restore();
+
+        // Right KPI boxes: Target QĐ + Lũy kế QĐ (top), DT trả chậm + Tỉ trọng trả chậm (bottom)
+        const rx = left + 150;
+        const rw = cardWidth - 168;
+        const boxGap = 12;
+        const halfW = (rw - boxGap) / 2;
+
+        const drawPillBox = (x, by, bw, bh, fill, stroke, kicker, valStr, valColor, unitStr) => {
+          context.save();
+          context.beginPath();
+          context.roundRect(x, by, bw, bh, 10);
+          context.fillStyle = fill;
+          context.fill();
+          context.lineWidth = 1.5;
+          context.strokeStyle = stroke;
+          context.stroke();
+          context.textBaseline = 'top';
+          context.fillStyle = '#3f5878';
+          context.font = '700 12.5px Segoe UI, sans-serif';
+          context.fillText(kicker, x + 12, by + 10, bw - 24);
+          context.fillStyle = valColor;
+          context.font = '800 26px Segoe UI, sans-serif';
+          const numLimit = unitStr ? bw - 52 : bw - 24;
+          context.fillText(valStr, x + 12, by + 32, numLimit);
+          if (unitStr && valStr !== '—') {
+            const numW = Math.min(context.measureText(valStr).width, numLimit);
+            context.fillStyle = '#5a718e';
+            context.font = '600 13px Segoe UI, sans-serif';
+            context.fillText(unitStr, x + 12 + numW + 5, by + 44);
+          }
+          context.restore();
+        };
+
+        drawPillBox(rx, top + 16, halfW, 74, '#e9f2fe', '#9dc0ee', 'Target QĐ', fmtNum(targetVal), '#0b3a82', 'tr');
+        drawPillBox(
+          rx + halfW + boxGap, top + 16, halfW, 74,
+          isGood ? '#eaf7ef' : '#fef1f2',
+          isGood ? '#9bd4b2' : '#f0b4bb',
+          'Lũy kế QĐ', fmtNum(actualVal),
+          isGood ? '#08783f' : '#bd2130', 'tr',
+        );
+
+        const drawSubMetric = (x, by, bw, bh, label, valStr) => {
+          context.save();
+          context.beginPath();
+          context.roundRect(x, by, bw, bh, 8);
+          context.fillStyle = '#f8fafd';
+          context.fill();
+          context.lineWidth = 1;
+          context.strokeStyle = '#dbe4ef';
+          context.stroke();
+          context.textBaseline = 'middle';
+          context.fillStyle = '#546982';
+          context.font = '600 12px Segoe UI, sans-serif';
+          context.fillText(label, x + 10, by + bh / 2, bw * 0.56);
+          context.textAlign = 'right';
+          context.fillStyle = '#122849';
+          context.font = '800 15.5px Segoe UI, sans-serif';
+          context.fillText(valStr, x + bw - 10, by + bh / 2, bw * 0.42);
+          context.restore();
+        };
+
+        const defStr = Number.isFinite(deferredVal) ? `${fmtNum(deferredVal)} tr` : '—';
+        drawSubMetric(rx, top + 102, halfW, 46, 'DT trả chậm', defStr);
+        drawSubMetric(rx + halfW + boxGap, top + 102, halfW, 46, 'Tỉ trọng trả chậm', fmtPct(instRate));
+      });
+      y += heroHeight;
+    }
+
+    function drawRows(block, left, blockWidth, widths = block.headers.map(() => blockWidth / block.headers.length), showHeaders = true, targetQueue = commands) {
       let next = left;
       const starts = widths.map(colWidth => { const offset = next; next += colWidth; return offset; });
       const data = block.rows.length ? block.rows : [Array.from({ length: block.headers.length }, (_, i) => i === 0 ? 'Chưa có dữ liệu' : '')];
       const rows = showHeaders ? [block.headers, ...data] : data;
+      const paintTo = (color, x, top, w, h) => targetQueue.push(() => {
+        context.fillStyle = color;
+        context.fillRect(x, top, w, h);
+      });
+      const writeTo = (value, x, top, color, size, bold = false, limit) => targetQueue.push(() => {
+        context.fillStyle = color;
+        context.font = `${bold ? 700 : 400} ${size}px Segoe UI, sans-serif`;
+        context.textBaseline = 'top';
+        if (limit) context.fillText(value, x, top, limit);
+        else context.fillText(value, x, top);
+      });
       rows.forEach((row, index) => {
         const header = showHeaders && index === 0;
+        const isLastRow = index === rows.length - 1;
         const projected = col => !header && Number.isFinite(row[col]) &&
           ['% dự kiến','% HT','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(block.headers[col]);
-        const doneGoal = col => !header && block.headers[col] === 'Còn lại' && row[col] === 'Đã về số';
+        const doneGoal = col => !header && block.headers[col] === 'Còn lại' && (row[col] === 'Đạt' || row[col] === 'Đã về số');
         const competitionRatio = col => {
           if (header || block.headers[col] !== 'Thi đua NH' || typeof row[col] !== 'string') return null;
           const match = row[col].match(/^(\d+)\s*\/\s*(\d+)$/);
@@ -2444,27 +2940,55 @@
             : value || '—';
           return wrap(label, widths[col] - 20, personal && header ? 14 : 15, personal && (header || projected(col)));
         });
-        const height = 12 + Math.max(...lines.map(cell => cell.length)) * 20;
-        const fill = !showHeaders ? '#fff2c6' : header ? personal ? '#fbefc7' : '#ffdf69' : index % 2 ? '#fff' : '#e8f1fc';
-        paint(fill, left, y, blockWidth, height);
+        const hasPersonalBar = personal && !header && row.some((_, col) => projected(col));
+        const bottomExtra = personal && isLastRow ? 14 : 0;
+        const height = (hasPersonalBar ? 22 : 12) + Math.max(...lines.map(cell => cell.length)) * 20 + bottomExtra;
+        const fill = !showHeaders ? '#fff6d6' : header ? personal ? '#fbefc7' : '#ffdf69' : index % 2 ? '#fff' : '#edf5ff';
+        paintTo(fill, left, y, blockWidth, height);
         lines.forEach((cell, col) => {
           const isProjected = projected(col);
           const isDoneGoal = doneGoal(col);
           const ratio = competitionRatio(col);
           const highlight = isProjected || isDoneGoal || ratio !== null;
-          const color = isProjected ? (row[col] >= 1 ? '#08783f' : '#bd2130')
+          const threeTier = personal && isProjected;
+          const color = threeTier
+            ? (row[col] >= 1 ? '#08783f' : row[col] >= 0.8 ? '#b45309' : '#bd2130')
+            : isProjected ? (row[col] >= 1 ? '#08783f' : '#bd2130')
             : isDoneGoal ? '#08783f'
             : ratio !== null ? (ratio >= 0.5 ? '#08783f' : '#bd2130') : '#122849';
-          if (matrix && col === 1) paint('#d4ecaa', starts[col], y, widths[col], height);
-          if (matrix || personal && col > 0) paint(matrix ? '#a8b6c8' : '#d1deec', starts[col], y, 1, height);
-          cell.forEach((line, i) => write(line, starts[col] + 10, y + 5 + i * 20, color, header ? 14 : 15, header || highlight));
+          if (matrix && col === 1) paintTo('#d4ecaa', starts[col], y, widths[col], height);
+          if (matrix || personal && col > 0) paintTo(matrix ? '#a8b6c8' : '#dde6f0', starts[col], y, 1, height);
+          const textTop = y + (hasPersonalBar ? 7 : 5);
+          cell.forEach((line, i) => writeTo(line, starts[col] + 10, textTop + i * 20, color, header ? 14 : 15, header || highlight));
           if (isProjected && (personal || ['% HT target ngày', '% HT Target ngày'].includes(block.headers[col]))) {
-            const bar = widths[col] - 20;
-            paint('#d7e1ee', starts[col] + 10, y + height - 6, bar, 4);
-            paint(color, starts[col] + 10, y + height - 6, bar * Math.min(1, Math.max(0, row[col])), 4);
+            const bx = starts[col] + 10;
+            const bw = widths[col] - 20;
+            const bh = personal ? 7 : 4;
+            const by = personal ? y + height - bottomExtra - 13 : y + height - 6;
+            const pctFill = Math.min(1, Math.max(0, row[col]));
+            const fw = pctFill > 0 ? Math.max(personal ? 6 : 2, bw * pctFill) : 0;
+            const g0 = threeTier ? (row[col] >= 1 ? '#16a34a' : row[col] >= 0.8 ? '#f59e0b' : '#ef4444') : color;
+            const g1 = threeTier ? (row[col] >= 1 ? '#08783f' : row[col] >= 0.8 ? '#d97706' : '#bd2130') : color;
+            targetQueue.push(() => {
+              context.save();
+              context.beginPath();
+              context.roundRect(bx, by, bw, bh, bh / 2);
+              context.fillStyle = '#dde7f2';
+              context.fill();
+              if (fw > 0) {
+                const grad = context.createLinearGradient(bx, by, bx + fw, by);
+                grad.addColorStop(0, g0);
+                grad.addColorStop(1, g1);
+                context.beginPath();
+                context.roundRect(bx, by, fw, bh, bh / 2);
+                context.fillStyle = grad;
+                context.fill();
+              }
+              context.restore();
+            });
           }
         });
-        if (matrix || personal) paint(matrix ? '#a8b6c8' : '#d1deec', left, y + height - 1, blockWidth, 1);
+        if (matrix || (personal && !isLastRow)) paintTo(matrix ? '#a8b6c8' : '#dde6f0', left, y + height - 1, blockWidth, 1);
         y += height;
       });
     }
@@ -2477,26 +3001,85 @@
         report.cards.slice(i, i + 3).forEach(({ blocks }, col) => {
           y = top;
           const left = margin + col * (cardWidth + gap);
+          const cardCmds = [];
           for (const [index, block] of blocks.entries()) {
             if (index === 0) {
-              const lines = wrap(block.title, cardWidth - 32, 24, true);
-              const headingHeight = 20 + lines.length * 29;
-              paint('#083a8d', left, y, cardWidth, headingHeight);
-              lines.forEach((line, n) => write(line, left + 16, y + 10 + n * 29, '#ffdf69', 24, true));
+              const lines = wrap(block.title, cardWidth - 36, 23, true);
+              const headingHeight = 20 + lines.length * 29 + 4;
+              const hTop = y;
+              cardCmds.push(() => {
+                const grad = context.createLinearGradient(left, hTop, left + cardWidth, hTop + headingHeight);
+                grad.addColorStop(0, '#083a8d');
+                grad.addColorStop(1, '#1454ad');
+                context.fillStyle = grad;
+                context.fillRect(left, hTop, cardWidth, headingHeight - 4);
+                context.fillStyle = '#ffcf36';
+                context.fillRect(left, hTop + headingHeight - 4, cardWidth, 4);
+                context.fillStyle = '#ffdf69';
+                context.font = '800 23px Segoe UI, sans-serif';
+                context.textBaseline = 'top';
+                lines.forEach((line, n) => context.fillText(line, left + 18, hTop + 10 + n * 29));
+              });
               y += headingHeight;
+              drawPersonalHero(block, left, cardWidth, cardCmds);
             } else {
-              paint('#dbe9f9', left, y, cardWidth, 31);
-              write(block.title, left + 10, y + 6, '#173c6b', 16, true);
-              y += 31;
+              const sTop = y;
+              const badge = block.badge;
+              cardCmds.push(() => {
+                context.fillStyle = '#dbe9f9';
+                context.fillRect(left, sTop, cardWidth, 34);
+                context.fillStyle = '#c5d9ef';
+                context.fillRect(left, sTop + 33, cardWidth, 1);
+                context.fillStyle = '#173c6b';
+                context.font = '700 15.5px Segoe UI, sans-serif';
+                context.textBaseline = 'middle';
+                context.fillText(block.title, left + 12, sTop + 17);
+                if (badge?.text) {
+                  context.save();
+                  context.font = '700 13.5px Segoe UI, sans-serif';
+                  const tw = context.measureText(badge.text).width;
+                  const pw = tw + 20;
+                  const ph = 24;
+                  const px = left + cardWidth - pw - 10;
+                  const py = sTop + 5;
+                  context.beginPath();
+                  context.roundRect(px, py, pw, ph, 12);
+                  context.fillStyle = badge.good ? '#dff4e7' : '#fde6e8';
+                  context.fill();
+                  context.lineWidth = 1.2;
+                  context.strokeStyle = badge.good ? '#86d1a4' : '#f2a9b1';
+                  context.stroke();
+                  context.fillStyle = badge.good ? '#08783f' : '#bd2130';
+                  context.textAlign = 'center';
+                  context.textBaseline = 'middle';
+                  context.fillText(badge.text, px + pw / 2, py + ph / 2);
+                  context.restore();
+                }
+              });
+              y += 34;
+              const widths = block.headers.length === 5
+                ? [2.75, 1.05, 1.05, 1.08, 1.87].map(span => cardWidth * span / 7.8)
+                : block.headers.length === 4 ? [3, 1, 1, 2].map(span => cardWidth * span / 7) : undefined;
+              drawRows(block, left, cardWidth, widths, block.headers.length !== 1, cardCmds);
             }
-            const widths = block.headers.length === 4 ? [3, 1, 1, 2].map(span => cardWidth * span / 7) : undefined;
-            drawRows(block, left, cardWidth, widths, block.headers.length !== 1);
           }
-          const height = y - top;
+          const cardHeight = y - top;
           commands.push(() => {
-            context.strokeStyle = '#325985';
+            context.save();
+            context.beginPath();
+            context.roundRect(left, top, cardWidth, cardHeight, 14);
+            context.clip();
+            context.fillStyle = '#ffffff';
+            context.fillRect(left, top, cardWidth, cardHeight);
+            cardCmds.forEach(fn => fn());
+            context.restore();
+            context.save();
+            context.beginPath();
+            context.roundRect(left + 1.5, top + 1.5, cardWidth - 3, cardHeight - 3, 14);
+            context.strokeStyle = '#2b507c';
             context.lineWidth = 3;
-            context.strokeRect(left + 1.5, top + 1.5, cardWidth - 3, height - 3);
+            context.stroke();
+            context.restore();
           });
           bottom = Math.max(bottom, y);
         });

@@ -121,7 +121,7 @@ test('generates 4-sheet daily summary workbook with D-1 dates, single daily tabl
   assert.equal(s3.getCell('D3').value, 180);
   assert.equal(s3.getCell('E3').value, 12);
   assert.equal(s3.getCell('F3').value.result, 192);
-  assert.equal(s3.getCell('G4').value.result, 'Đã về số');
+  assert.equal(s3.getCell('G4').value.result, 'Đạt');
   assert.match(s3.getCell('I3').value.formula, /'1\. Tổng hợp ST'!\$J\$6\/'1\. Tổng hợp ST'!\$G\$6/);
 
   const s4 = wb.getWorksheet('4. NH của NV theo ngày');
@@ -142,8 +142,8 @@ test('generates 4-sheet daily summary workbook with D-1 dates, single daily tabl
   assert.equal(s4.getCell('F4').value, 2.8);
   assert.equal(s4.getCell('H4').value.result, 41.2);
   assert.match(s4.getCell('H4').value.formula, /SUM\(D4,F4\)/);
-  // Phước Tivi TCL: 8.1 >= 5 => Đã về số
-  assert.equal(s4.getCell('J5').value.result, 'Đã về số');
+  // Phước Tivi TCL: 8.1 >= 5 => Đạt
+  assert.equal(s4.getCell('J5').value.result, 'Đạt');
 });
 
 test('maps 01/01 closing report to previous December month and treats day 02 as 01/MM sales day', async () => {
@@ -187,7 +187,7 @@ test('maps 01/01 closing report to previous December month and treats day 02 as 
   assert.ok(Math.abs(s3.getCell('I3').value.result - (250 / 233)) < 1e-6);
 });
 
-test('styles dayGoal highlight and green Đã về số in store dashboard Excel', async () => {
+test('styles dayGoal highlight and green Đạt in store dashboard Excel', async () => {
   const bytes = await createDashboardWorkbook({
     title: 'Lũy kế siêu thị',
     shop: '1435',
@@ -198,7 +198,7 @@ test('styles dayGoal highlight and green Đã về số in store dashboard Excel
       revenueSummary: 'store',
       blocks: [
         { title: 'Doanh thu lũy kế', headers: ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'], rows: [[3850, 2290, 3796, 4940, 1.3]], percentages: [4] },
-        { title: 'Ngành hàng siêu thị lũy kế', headers: ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'], rows: [[1, 'Tivi TCL', 31, 38, 'Đã về số', 1.2258, 1.573]], percentages: [5, 6] },
+        { title: 'Ngành hàng siêu thị lũy kế', headers: ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'], rows: [[1, 'Tivi TCL', 31, 38, 'Đạt', 1.2258, 1.573]], percentages: [5, 6] },
         { title: 'Mục tiêu ngày', accent: 'dayGoal', headers: ['Doanh thu', 'Trả chậm (35%)'], rows: [[191.4, 66.99]], percentages: [] },
       ],
     }],
@@ -210,7 +210,7 @@ test('styles dayGoal highlight and green Đã về số in store dashboard Excel
   let foundGoal = false;
   sheet.eachRow(row => {
     row.eachCell(cell => {
-      if (cell.value === 'Đã về số') {
+      if (cell.value === 'Đạt') {
         foundDone = true;
         assert.equal(cell.font.color.argb, 'FF08783F');
       }
@@ -221,4 +221,51 @@ test('styles dayGoal highlight and green Đã về số in store dashboard Excel
     });
   });
   assert.ok(foundDone && foundGoal);
+});
+
+test('styles personal KPI card with 5-column competition table, Đạt, and achieved badge', async () => {
+  const bytes = await createDashboardWorkbook({
+    title: 'Nhân viên',
+    shop: '1435',
+    period: '',
+    date: '2026-12-27',
+    sheets: [{
+      name: 'KPI cá nhân',
+      layout: 'personal',
+      cards: [{
+        blocks: [
+          { title: '62051 - Trần Đại Phước', headers: ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', 'Tỉ trọng trả chậm'], rows: [[633, 680, 1.074, 420, 0.618]], percentages: [2, 4] },
+          {
+            title: 'Thi đua ngành hàng',
+            badge: { text: 'Đạt 2/3 NH', good: true },
+            headers: ['Ngành hàng', 'Target', 'Lũy kế', 'Còn lại', '% dự kiến'],
+            rows: [
+              ['Tivi TCL', 5, 8.1, 'Đạt', 1.85],
+              ['CE Samsung', 45, 41.2, 3.8, 1.08],
+              ['Laptop', 20, 10, 10, 0.59],
+            ],
+            percentages: [4],
+          },
+        ],
+      }],
+    }],
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const sheet = wb.worksheets[0];
+  let foundBadge = false;
+  let foundDone = false;
+  sheet.eachRow(row => {
+    row.eachCell(cell => {
+      if (cell.value === 'Đạt 2/3 NH') {
+        foundBadge = true;
+        assert.equal(cell.font.color.argb, 'FF08783F');
+      }
+      if (cell.value === 'Đạt') {
+        foundDone = true;
+        assert.equal(cell.font.color.argb, 'FF08783F');
+      }
+    });
+  });
+  assert.ok(foundBadge && foundDone);
 });

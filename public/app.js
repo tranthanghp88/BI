@@ -531,6 +531,8 @@ let savedShops;
 let shopRequest = 0;
 let shopLookup;
 let editingShopCode;
+let activeShopCode = '';
+let activeShopName = '';
 let activeShopCloseHour = '22:00';
 const normalizeShopCode = value => value.normalize('NFKC').trim().toUpperCase();
 const normalizeCloseHour = value => ['21:00', '21:30', '22:00'].includes(value) ? value : '22:00';
@@ -549,12 +551,20 @@ function writeLastShopCode(owner, code) {
   } catch { /* Ignore storage quota / private mode failures. */ }
 }
 globalThis.BIGetShopCloseHour = () => activeShopCloseHour;
+globalThis.BIGetActiveShop = () => ({ code: activeShopCode, name: activeShopName, closeHour: activeShopCloseHour });
 
-function setActiveShopCloseHour(value) {
-  const next = normalizeCloseHour(value);
-  if (next === activeShopCloseHour) return;
-  activeShopCloseHour = next;
-  document.dispatchEvent(new CustomEvent('bi:shop-changed', { detail: { closeHour: next } }));
+function setActiveShopState(code, name, closeHour) {
+  const nextCode = normalizeShopCode(code || '');
+  const nextName = String(name || '').trim();
+  const nextClose = normalizeCloseHour(closeHour);
+  if (nextCode === activeShopCode && nextName === activeShopName && nextClose === activeShopCloseHour) return;
+  const prevCode = activeShopCode;
+  activeShopCode = nextCode;
+  activeShopName = nextName;
+  activeShopCloseHour = nextClose;
+  document.dispatchEvent(new CustomEvent('bi:shop-changed', {
+    detail: { code: nextCode, prevCode, name: nextName, closeHour: nextClose },
+  }));
 }
 
 function renderSavedShops() {
@@ -585,7 +595,7 @@ function renderSavedShops() {
       if ($('saveShop').disabled || !confirm(`Xóa siêu thị ${name} khỏi danh sách của bạn?`)) return;
       if (!await updateSavedShops(shops => shops.delete(code))) return;
       if (editingShopCode === code) { editingShopCode = undefined; shopCode.value = shopName.value = ''; shopCloseHour.value = '22:00'; }
-      if (normalizeShopCode(reportShopCode.value) === code) { reportShopCode.value = ''; showShopName(''); setActiveShopCloseHour('22:00'); writeLastShopCode(shopAccount, ''); }
+      if (normalizeShopCode(reportShopCode.value) === code) { reportShopCode.value = ''; showShopName(''); setActiveShopState('', '', '22:00'); writeLastShopCode(shopAccount, ''); }
       else if (readLastShopCode(shopAccount) === code) { writeLastShopCode(shopAccount, ''); }
       shopDataStatus.textContent = 'Đã xóa siêu thị.';
     }]]) {
@@ -633,16 +643,15 @@ reportShopCode.addEventListener('input', async () => {
   const owner = shopAccount;
   const code = normalizeShopCode(reportShopCode.value);
   showShopName('');
-  setActiveShopCloseHour('22:00');
-  if (!owner) return;
-  if (!code) { writeLastShopCode(owner, ''); return; }
+  if (!owner) { setActiveShopState('', '', '22:00'); return; }
+  if (!code) { setActiveShopState('', '', '22:00'); writeLastShopCode(owner, ''); return; }
   try {
     shopLookup ??= BIAccount.readShops(owner);
     const rows = await shopLookup;
     if (owner === shopAccount && code === normalizeShopCode(reportShopCode.value)) {
       const match = (rows || []).find(shop => shop.code === code);
       showShopName(match?.name || '');
-      setActiveShopCloseHour(match?.closeHour || '22:00');
+      setActiveShopState(match?.name ? match.code : '', match?.name || '', match?.closeHour || '22:00');
       reportShopCode.title = match?.name ? '' : 'Mã kho chưa có trong danh sách của bạn.';
       if (match?.name) writeLastShopCode(owner, match.code);
     }
@@ -683,7 +692,7 @@ async function restoreLastShop(owner) {
     if (!match) return;
     reportShopCode.value = match.code;
     showShopName(match.name || '');
-    setActiveShopCloseHour(match.closeHour || '22:00');
+    setActiveShopState(match.code, match.name || '', match.closeHour || '22:00');
     reportShopCode.title = '';
     writeLastShopCode(owner, match.code);
   } catch {
@@ -697,7 +706,7 @@ document.addEventListener('bi:account-changed', event => {
   shopLookup = undefined;
   reportShopCode.value = '';
   if (shopAccount) showShopName('');
-  setActiveShopCloseHour('22:00');
+  setActiveShopState('', '', '22:00');
   shopRequest++;
   savedShops = undefined;
   syncShopLock();
@@ -755,6 +764,7 @@ $('shopDataForm').addEventListener('submit', async event => {
     shopName.focus();
     return;
   }
+  let renamedFrom = null;
   if (saving) {
     const previous = editingShopCode;
     if (!await updateSavedShops(shops => {
@@ -765,10 +775,14 @@ $('shopDataForm').addEventListener('submit', async event => {
       for (const item of shops.values()) delete item.lastUsed;
       shops.set(code, { name, closeHour, lastUsed: true });
     })) return;
+    if (previous && previous !== code) renamedFrom = previous;
+  }
+  if (renamedFrom) {
+    document.dispatchEvent(new CustomEvent('bi:shop-renamed', { detail: { from: renamedFrom, to: code } }));
   }
   reportShopCode.value = code;
   showShopName(name);
-  setActiveShopCloseHour(closeHour);
+  setActiveShopState(code, name, closeHour);
   writeLastShopCode(shopAccount, code);
   shopDataPanel.close();
 });

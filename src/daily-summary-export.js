@@ -179,7 +179,7 @@ function addDoneTextCF(sheet, ref) {
     rules: [
       {
         type: 'expression',
-        formulae: [`${first}="Đã về số"`],
+        formulae: [`${first}="Đạt"`],
         style: {
           font: { bold: true, color: { argb: 'FF08783F' } },
           fill: { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEAF7EF' }, bgColor: { argb: 'FFEAF7EF' } },
@@ -782,10 +782,10 @@ async function createDailySummaryWorkbook({
     styleCell(row.getCell(s3LkCol), { fill, bold: true, align: 'right', leftBorderMedium: true });
 
     const remVal = catTarget !== null && latestCum !== null
-      ? (catTarget > 0 && latestCum >= catTarget ? 'Đã về số' : round2(catTarget - latestCum))
+      ? (catTarget > 0 && latestCum >= catTarget ? 'Đạt' : round2(catTarget - latestCum))
       : null;
     row.getCell(s3RemCol).value = formulaCell(
-      `IF(OR(C${r}="",${s3LkL}${r}=""),"",IF(AND(C${r}>0,${s3LkL}${r}>=C${r}),"Đã về số",C${r}-${s3LkL}${r}))`,
+      `IF(OR(C${r}="",${s3LkL}${r}=""),"",IF(AND(C${r}>0,${s3LkL}${r}>=C${r}),"Đạt",C${r}-${s3LkL}${r}))`,
       remVal,
     );
     row.getCell(s3RemCol).numFmt = NUM_FMT_INT;
@@ -992,10 +992,10 @@ async function createDailySummaryWorkbook({
 
         const remCol = s4RemStartCol + ei;
         const remVal = empTargetVal !== null && latestCum !== null
-          ? (empTargetVal > 0 && latestCum >= empTargetVal ? 'Đã về số' : round2(empTargetVal - latestCum))
+          ? (empTargetVal > 0 && latestCum >= empTargetVal ? 'Đạt' : round2(empTargetVal - latestCum))
           : null;
         row.getCell(remCol).value = formulaCell(
-          `IF(OR(${targetRef}="",${lkRef}=""),"",IF(AND(${targetRef}>0,${lkRef}>=${targetRef}),"Đã về số",${targetRef}-${lkRef}))`,
+          `IF(OR(${targetRef}="",${lkRef}=""),"",IF(AND(${targetRef}>0,${lkRef}>=${targetRef}),"Đạt",${targetRef}-${lkRef}))`,
           remVal,
         );
         row.getCell(remCol).numFmt = NUM_FMT_INT;

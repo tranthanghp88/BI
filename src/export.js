@@ -180,27 +180,53 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
     }
     function writeBlock(block, top, start, spans = block.headers.map(() => 1), { first = false, last = false, highlight = false } = {}) {
       const { title: section, headers, rows, percentages = [], accent } = block;
-      const dayGoal = accent === 'dayGoal';
+      const goalPalettes = {
+        dayGoal: { head: '0B6E4F', sub: 'D4F2E3', body: 'F2FBF6', subText: '0B5D3B', bodyText: '085C37' },
+        weekGoal: { head: '154A96', sub: 'D8E8FC', body: 'F0F6FF', subText: '123C7A', bodyText: '0D3B7A' },
+        monthRemain: { head: '9E5008', sub: 'FCE7CA', body: 'FFF8EE', subText: '7A3E06', bodyText: '8A3D04' },
+      };
+      const goalStyle = goalPalettes[accent] || null;
       if (!Array.isArray(headers) || !Array.isArray(rows) || headers.length < 1 || headers.length > (matrix ? 16384 : 12)) {
         throw new Error('Cột hoặc dòng báo cáo không hợp lệ.');
       }
       const span = spans.reduce((sum, amount) => sum + amount, 0);
       if (!matrix) {
-        if (span > 1) sheet.mergeCells(top, start, top, start + span - 1);
-        const heading = sheet.getCell(top++, start);
-        heading.value = section;
-        styleCell(heading, {
-          fill: highlight ? '102D57' : dayGoal ? '0B6E4F' : personal && !first ? 'DBE9F9' : '083A8D',
-          color: personal ? first ? 'FFDF69' : '173C6B' : 'FFFFFF',
-          size: highlight ? 19 : dayGoal ? 14 : first ? 15 : 11, bold: true, align: 'left',
-        });
-        if (highlight) sheet.getRow(heading.row).height = 34;
-        else if (dayGoal) sheet.getRow(heading.row).height = 30;
-        if (personal) {
-          const headingRow = sheet.getRow(heading.row);
-          const lines = Math.max(1, Math.ceil(String(section).length / 70));
-          headingRow.height = Math.max(headingRow.height || 0, first ? 9 + lines * 20 : 23);
-          personalBorders(heading, { left: true, right: true, top: first });
+        const badge = personal && !first ? block.badge : null;
+        const headRow = top++;
+        if (badge?.text && span >= 3) {
+          sheet.mergeCells(headRow, start, headRow, start + span - 3);
+          sheet.mergeCells(headRow, start + span - 2, headRow, start + span - 1);
+          const heading = sheet.getCell(headRow, start);
+          heading.value = section;
+          styleCell(heading, { fill: 'DBE9F9', color: '173C6B', size: 11, bold: true, align: 'left' });
+          personalBorders(heading, { left: true, right: false, top: false });
+          const badgeCell = sheet.getCell(headRow, start + span - 2);
+          badgeCell.value = badge.text;
+          styleCell(badgeCell, {
+            fill: badge.good ? 'DFF4E7' : 'FDE6E8',
+            color: badge.good ? '08783F' : 'BD2130',
+            size: 11, bold: true, align: 'center',
+          });
+          personalBorders(badgeCell, { left: false, right: true, top: false });
+          const headingRow = sheet.getRow(headRow);
+          headingRow.height = Math.max(headingRow.height || 0, 24);
+        } else {
+          if (span > 1) sheet.mergeCells(headRow, start, headRow, start + span - 1);
+          const heading = sheet.getCell(headRow, start);
+          heading.value = section;
+          styleCell(heading, {
+            fill: highlight ? '102D57' : goalStyle ? goalStyle.head : personal && !first ? 'DBE9F9' : '083A8D',
+            color: personal ? first ? 'FFDF69' : '173C6B' : 'FFFFFF',
+            size: highlight ? 19 : goalStyle ? 14 : first ? 15 : 11, bold: true, align: 'left',
+          });
+          if (highlight) sheet.getRow(heading.row).height = 34;
+          else if (goalStyle) sheet.getRow(heading.row).height = 30;
+          if (personal) {
+            const headingRow = sheet.getRow(heading.row);
+            const lines = Math.max(1, Math.ceil(String(section).length / 70));
+            headingRow.height = Math.max(headingRow.height || 0, first ? 9 + lines * 20 : 23);
+            personalBorders(heading, { left: true, right: true, top: first });
+          }
         }
       }
       const showHeaders = !personal || headers.length !== 1;
@@ -209,7 +235,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         const header = showHeaders && index === 0;
         const row = sheet.getRow(top + index);
         if (highlight) row.height = header ? 31 : 44;
-        else if (dayGoal) row.height = header ? 26 : 38;
+        else if (goalStyle) row.height = header ? 26 : 38;
         let column = start;
         headers.forEach((label, offset) => {
           const value = values[offset];
@@ -219,23 +245,28 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           cell.value = typeof value === 'string' ? value : numberOrBlank(value);
           const numeric = typeof cell.value === 'number';
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.0%'
-            : dayGoal || Number.isInteger(cell.value) ? '#,##0' : '#,##0.0';
+            : goalStyle || Number.isInteger(cell.value) ? '#,##0' : '#,##0.0';
           const projected = !header && numeric && ['% dự kiến','% HT','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(label);
-          const doneGoal = !header && label === 'Còn lại' && value === 'Đã về số';
+          const personalThreeTier = personal && projected && label === '% dự kiến';
+          const doneGoal = !header && label === 'Còn lại' && (value === 'Đạt' || value === 'Đã về số');
           const ratioMatch = !header && label === 'Thi đua NH' && typeof value === 'string' ? value.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
           const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;
           const primary = highlight && !header && (offset === 0 || offset === (revenueSummary === 'realtime' ? 2 : 4));
+          const personalHeroVal = personal && first && !header && offset <= 2;
           styleCell(cell, {
             fill: highlight ? header ? '204B7B' : 'E8F1FC'
-              : dayGoal ? (header ? 'D4F2E3' : 'F2FBF6')
-              : !showHeaders ? 'FFF2C6' : matrix && offset === 1 ? 'D4ECAA' : header ? personal ? 'FBEFC7' : 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
+              : goalStyle ? (header ? goalStyle.sub : goalStyle.body)
+              : personalHeroVal ? (offset === 0 ? 'E9F2FE' : offset === 1 ? 'EAF7EF' : 'F3F8FF')
+              : !showHeaders ? 'FFF6D6' : matrix && offset === 1 ? 'D4ECAA' : header ? personal ? 'FBEFC7' : 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
             color: highlight && header ? 'FFFFFF'
-              : dayGoal ? (header ? '0B5D3B' : '085C37')
+              : goalStyle ? (header ? goalStyle.subText : goalStyle.bodyText)
+              : personalThreeTier ? (value >= 1 ? '08783F' : value >= 0.8 ? 'B45309' : 'BD2130')
               : projected ? (value >= 1 ? '08783F' : 'BD2130')
               : doneGoal ? '08783F'
+              : personalHeroVal && offset === 0 ? '0B3A82'
               : ratio !== null ? (ratio >= 0.5 ? '08783F' : 'BD2130') : '181818',
-            size: primary ? 23 : dayGoal ? (header ? 12 : 18) : highlight ? header ? 12 : 15 : 11,
-            bold: highlight || dayGoal || header || projected || doneGoal || ratio !== null, align: numeric ? 'right' : 'left',
+            size: primary ? 23 : goalStyle ? (header ? 12 : 18) : personalHeroVal ? 14 : highlight ? header ? 12 : 15 : 11,
+            bold: highlight || Boolean(goalStyle) || personalHeroVal || header || projected || doneGoal || ratio !== null, align: numeric ? 'right' : 'left',
           });
           if (personal) personalBorders(cell, { left: offset === 0, right: offset === headers.length - 1, bottom: last && index === data.length - 1 });
           if (personal || matrix) {
@@ -254,7 +285,10 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         cards.slice(i, i + 3).forEach(({ blocks }, col) => {
           let next = top;
           for (const [index, block] of blocks.entries()) {
-            const spans = block.headers.length === 5 ? [2, 2, 1, 1, 1] : block.headers.length === 4 ? [3, 1, 1, 2] : block.headers.length === 1 ? [7] : undefined;
+            const spans = block.headers.length === 5
+              ? (index === 0 ? [2, 2, 1, 1, 1] : [3, 1, 1, 1, 1])
+              : block.headers.length === 4 ? [3, 1, 1, 2]
+              : block.headers.length === 1 ? [7] : undefined;
             next = writeBlock(block, next, 1 + col * 8, spans, { first: index === 0, last: index === blocks.length - 1 });
           }
           bottom = Math.max(bottom, next);
