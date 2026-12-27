@@ -58,7 +58,7 @@
           <select name="peopleLayout"><option value="personal">KPI cá nhân</option><option value="matrix">Theo dõi thi đua ngành hàng</option></select>
         </label>
       </div>
-      <fieldset data-target-settings><legend>Phân bổ target theo ngày</legend>
+      <fieldset data-target-settings><legend><span class="summary-title">Phân bổ target theo ngày</span><span class="ocr-alert-badge" data-alert-badge hidden></span></legend>
         <div class="dashboard-fields">
           <label data-template="store">Target tháng (triệu)<input name="store_target" data-numeric="decimal" inputmode="decimal"></label>
           <label data-template="realtime">Target tháng (triệu, nhập tay)<input name="realtime_monthlyTarget" data-numeric="decimal" inputmode="decimal"></label>
@@ -1879,8 +1879,8 @@
     const weekdayDays = days - weekendDays;
     const expectedTotal = target * expected / 100;
     const base = expectedTotal / (weekdayDays * weekdayWeight + weekendDays * weekendWeight);
-    const weekday = base * weekdayWeight;
-    const weekend = base * weekendWeight;
+    const weekday = Math.round(base * weekdayWeight);
+    const weekend = Math.round(base * weekendWeight);
     const amount = isWeekend(day) ? weekend : weekday;
     return { weekday, weekend, amount };
   }
@@ -1907,10 +1907,10 @@
     const isRealtime = choice.value === 'realtime';
     const allocation = isRealtime ? realtimeAllocation : storeAllocation;
     const preview = panel.querySelector('[data-target-preview]');
-    const fmt = value => formatInputNumber(Number(value.toFixed(2)));
+    const fmt = value => formatInputNumber(Math.round(value));
     for (const [input, amount] of [[dayGoal, storeAllocation?.amount], [realtimeTarget, realtimeAllocation?.amount ?? realtimeSourceTarget]]) {
       if (event?.target === input || (input.value.trim() && !input.dataset.automatic)) continue;
-      input.value = formatInputNumber(roundAmount(amount));
+      input.value = formatInputNumber(Number.isFinite(amount) ? Math.round(amount) : null);
       input.dataset.automatic = 'true';
     }
     preview.textContent = allocation
@@ -2358,6 +2358,7 @@
     const sections = [
       ...panel.querySelectorAll('details[data-editor]'),
       ...panel.querySelectorAll('fieldset[data-template]'),
+      ...panel.querySelectorAll('fieldset[data-target-settings]'),
     ];
     for (const sec of sections) {
       const badge = sec.querySelector(':scope > summary [data-alert-badge], :scope > legend [data-alert-badge]');
@@ -2376,8 +2377,8 @@
         if (flagged.length) {
           bar.hidden = false;
           const summary = bar.querySelector('[data-alert-summary]');
-          const firstReason = flagged[0].dataset.ocrFlag || 'Có ô OCR mâu thuẫn hoặc độ tin cậy thấp.';
-          if (summary) summary.textContent = `Có ${flagged.length} ô cần kiểm tra (VD: ${firstReason})`;
+          const firstReason = flagged[0].dataset.ocrFlag || 'Có ô OCR mâu thuẫn hoặc cần kiểm tra.';
+          if (summary) summary.textContent = `Có ${flagged.length} ô cần kiểm tra (${firstReason})`;
         } else {
           bar.hidden = true;
         }
@@ -2428,9 +2429,14 @@
   }
   function applyOcrFlags(batch, ignoredKeys = new Set()) {
     clearOcrFlags();
-    const knownCategories = [...rosterCategories.map(c => c.name), ...categoryNames(capture())];
-    const resolveCatKey = label => normalizeName(matchCategoryName(label, knownCategories));
-    const { byId: rosterById } = rosterLookup();
+    const snap = capture();
+    const knownCategories = [...rosterCategories.map(c => c.name), ...categoryNames(snap)];
+    const resolveCatKey = label => {
+      const aliasKey = normalizeName(label);
+      if (Object.hasOwn(categoryAliases, aliasKey)) return normalizeName(categoryAliases[aliasKey]);
+      return normalizeName(matchCategoryName(label, knownCategories));
+    };
+    const { byId: rosterById, byName: rosterByName } = rosterLookup();
     const allowedEmpIds = new Set(roster.map(p => p.id.toLowerCase()));
     const allowedCatKeys = new Set(rosterCategories.map(c => normalizeName(c.name)));
     // Collect conflicting values per metric so tooltip shows concrete numbers.
@@ -2446,12 +2452,26 @@
     }
     const findRow = (kind, predicate) => Array.from(tbody(kind).rows).find(predicate);
     const valOf = (tr, key) => tr.querySelector(`[data-key="${key}"]`)?.value?.trim() || '';
+    const matchCatRow = (kind, rawLabel, ckey) => {
+      const rawNorm = normalizeName(rawLabel || '');
+      return findRow(kind, row => {
+        const cur = normalizeName(valOf(row, 'name'));
+        return cur === ckey || (rawNorm && cur === rawNorm);
+      });
+    };
+    const flaggedItems = [];
+    const recordFlag = (input, reason, desc) => {
+      if (!input) return false;
+      flagInputElement(input, reason);
+      if (desc && !flaggedItems.includes(desc)) flaggedItems.push(desc);
+      return true;
+    };
+    let activeConflicts = 0;
+    const seenConflicts = new Set();
     for (const entry of batch) {
       const res = entry.result;
       for (const cell of entry.cells || []) {
         if (ignoredKeys.has(cell.key)) continue;
-        // Only flag genuine OCR issues: cross-image/retry conflicts, explicit validation errors, or invalid/unreadable error cells.
-        // Do NOT flag normal `status === 'review'` (which triggers whenever confidence is null or < 95%).
         const needsFlag = Boolean(cell.conflict || cell.error || cell.status === 'error');
         if (!needsFlag) continue;
         const metric = cell.key === 'revenue' && res.employeeRevenueColumn ? 'employeeRevenue' : cell.key;
@@ -2461,71 +2481,107 @@
           ? `Mâu thuẫn giữa các ảnh${vals?.size ? `: ${[...vals].join(' vs ')}` : ''}`
           : (cell.error || 'Không đọc chắc chắn giá trị trên ảnh — cần kiểm tra lại');
         const p = cell.path || [];
+        let matched = false;
+        let skippedByRoster = false;
+        const desc = [cell.row, cell.label].filter(Boolean).join(' / ');
         if ((res.kind === 'store' || res.kind === 'realtime') && p[0] === 'values') {
           if (cell.value == null && !cell.error && !cell.conflict && ['loan', 'installment', 'ssg'].includes(cell.key)) continue;
           const input = field(`${res.kind}_${cell.key}`);
-          if (input && !input.closest('[hidden]') && input.dataset.automatic !== 'true') flagInputElement(input, reason);
-          continue;
-        }
-        if (res.kind === 'people' && p[0] === 'rows') {
+          if (input && !input.closest('[hidden]') && (cell.conflict || input.dataset.automatic !== 'true')) {
+            matched = recordFlag(input, reason, desc);
+          }
+        } else if (res.kind === 'people' && p[0] === 'rows') {
           const src = res.rows?.[p[1]];
-          if (!src) continue;
-          const sid = String(src.id || '').toLowerCase();
-          const sname = normalizeName(src.name || '');
-          if (rosterEnabled && allowedEmpIds.size && sid && !allowedEmpIds.has(sid)) continue;
-          if ((cell.key === 'name' || cell.key === 'id') && sid && rosterById.has(sid)) continue;
-          const tr = findRow('people', row => (sid && valOf(row, 'id').toLowerCase() === sid) || (sname && normalizeName(valOf(row, 'name')) === sname));
-          if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
-          continue;
-        }
-        if (res.kind === 'categories' && p[0] === 'rows') {
+          if (src) {
+            let sid = String(src.id || '').toLowerCase();
+            const sname = normalizeName(src.name || '');
+            if (!sid && sname) {
+              const byRoster = rosterByName.get(sname) || [];
+              if (byRoster.length === 1) sid = byRoster[0].id.toLowerCase();
+            }
+            if (rosterEnabled && allowedEmpIds.size && sid && !allowedEmpIds.has(sid)) {
+              skippedByRoster = true;
+            } else if (!((cell.key === 'name' || cell.key === 'id') && sid && rosterById.has(sid))) {
+              const tr = findRow('people', row =>
+                (sid && valOf(row, 'id').toLowerCase() === sid) ||
+                (sname && normalizeName(valOf(row, 'name')) === sname));
+              if (tr) matched = recordFlag(tr.querySelector(`[data-key="${cell.key}"]`), reason, desc);
+            }
+          }
+        } else if (res.kind === 'categories' && p[0] === 'rows') {
           const src = res.rows?.[p[1]];
-          if (!src) continue;
-          const ckey = resolveCatKey(src.name);
-          if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) continue;
-          if (cell.key === 'name' && allowedCatKeys.has(ckey)) continue;
-          const tr = findRow('categories', row => normalizeName(valOf(row, 'name')) === ckey);
-          if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
-          continue;
-        }
-        if (p[0] === 'detail' && res.detail) {
+          if (src) {
+            const ckey = resolveCatKey(src.name);
+            if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) {
+              skippedByRoster = true;
+            } else if (!(cell.key === 'name' && allowedCatKeys.has(ckey))) {
+              const tr = matchCatRow('categories', src.name, ckey);
+              if (tr) matched = recordFlag(tr.querySelector(`[data-key="${cell.key}"]`), reason, desc);
+            }
+          }
+        } else if (p[0] === 'detail' && res.detail) {
           if (p[1] === 'employees') {
             const emp = res.detail.employees?.[p[2]];
-            if (!emp) continue;
-            const sid = String(emp.id || '').toLowerCase();
-            if (rosterEnabled && allowedEmpIds.size && sid && !allowedEmpIds.has(sid)) continue;
-            if ((cell.key === 'name' || cell.key === 'id') && sid && rosterById.has(sid)) continue;
-            const tr = findRow('people', row => sid && valOf(row, 'id').toLowerCase() === sid);
-            if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
+            if (emp) {
+              const sid = String(emp.id || '').toLowerCase();
+              if (rosterEnabled && allowedEmpIds.size && sid && !allowedEmpIds.has(sid)) {
+                skippedByRoster = true;
+              } else if (!((cell.key === 'name' || cell.key === 'id') && sid && rosterById.has(sid))) {
+                const tr = findRow('people', row => sid && valOf(row, 'id').toLowerCase() === sid);
+                if (tr) matched = recordFlag(tr.querySelector(`[data-key="${cell.key}"]`), reason, desc);
+              }
+            }
           } else if (p[1] === 'categories') {
             const cat = res.detail.categories?.[p[2]];
-            if (!cat) continue;
-            const ckey = resolveCatKey(cat.label);
-            if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) continue;
-            if (cell.key === 'label' && allowedCatKeys.has(ckey)) continue;
-            const col = cell.key === 'shopActual' ? 'actual' : cell.key === 'shopTarget' ? 'target' : cell.key === 'label' ? 'name' : cell.key;
-            const tr = findRow('monthly', row => normalizeName(valOf(row, 'name')) === ckey);
-            if (tr) flagInputElement(tr.querySelector(`[data-key="${col}"]`), reason);
+            if (cat) {
+              const ckey = resolveCatKey(cat.label);
+              const tableKind = res.kind === 'categories' ? 'categories' : 'monthly';
+              if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) {
+                skippedByRoster = true;
+              } else if (!(cell.key === 'label' && allowedCatKeys.has(ckey))) {
+                const col = cell.key === 'shopActual' ? 'actual' : cell.key === 'shopTarget' ? 'target' : cell.key === 'label' ? 'name' : cell.key;
+                const tr = matchCatRow(tableKind, cat.label, ckey);
+                if (tr) matched = recordFlag(tr.querySelector(`[data-key="${col}"]`), reason, desc);
+              }
+            }
           } else if (p[1] === 'records') {
             const rec = res.detail.records?.[p[2]];
-            if (!rec) continue;
-            const cat = res.detail.categories?.find(c => c.id === rec.categoryId);
-            const ckey = cat ? resolveCatKey(cat.label) : normalizeName(rec.categoryId);
-            const sid = String(rec.employeeId || '').toLowerCase();
-            if (rosterEnabled && allowedEmpIds.size && !allowedEmpIds.has(sid)) continue;
-            if (rosterEnabled && allowedCatKeys.size && !allowedCatKeys.has(ckey)) continue;
-            const basis = res.basis || 'monthly';
-            const tr = findRow('detail', row =>
-              valOf(row, 'id').toLowerCase() === sid &&
-              normalizeName(valOf(row, 'name')) === ckey &&
-              valOf(row, 'basis') === basis);
-            if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
+            if (rec) {
+              const cat = res.detail.categories?.find(c => c.id === rec.categoryId);
+              const rawLabel = cat?.label || rec.categoryId || '';
+              const ckey = resolveCatKey(rawLabel);
+              const rawNorm = normalizeName(rawLabel);
+              const sid = String(rec.employeeId || '').toLowerCase();
+              if (rosterEnabled && ((allowedEmpIds.size && !allowedEmpIds.has(sid)) || (allowedCatKeys.size && !allowedCatKeys.has(ckey)))) {
+                skippedByRoster = true;
+              } else {
+                const basis = res.kind === 'categories' ? 'daily' : 'monthly';
+                const tr = findRow('detail', row => {
+                  if (valOf(row, 'id').toLowerCase() !== sid || valOf(row, 'basis') !== basis) return false;
+                  const cur = normalizeName(valOf(row, 'name'));
+                  return cur === ckey || (rawNorm && cur === rawNorm);
+                });
+                if (tr) matched = recordFlag(tr.querySelector(`[data-key="${cell.key}"]`), reason, desc);
+              }
+            }
           }
+        }
+        if (cell.conflict && !skippedByRoster && !seenConflicts.has(mKey)) {
+          seenConflicts.add(mKey);
+          activeConflicts++;
+          if (!matched && desc && !flaggedItems.includes(desc)) flaggedItems.push(desc);
         }
       }
     }
     flagSuspiciousCategoriesInTables();
     refreshOcrAlertBadges();
+    // Auto-open any visible editor table that has flagged cells so the user immediately sees the red dots.
+    for (const sec of panel.querySelectorAll('details[data-editor]')) {
+      if (sec.hidden) continue;
+      const hasFlagged = Array.from(sec.querySelectorAll('.ocr-cell-flagged')).some(el => !el.hidden && !el.closest('[hidden]'));
+      if (hasFlagged) sec.open = true;
+    }
+    return { activeConflicts, flaggedItems };
   }
 
   $('scanBtn').addEventListener('click', async () => {
@@ -2578,13 +2634,15 @@
         ignoredConflictKeys.add('target');
         ignoredConflictKeys.add('shopTarget');
       }
-      applyOcrFlags(imported.batch, ignoredConflictKeys);
+      const { activeConflicts, flaggedItems } = applyOcrFlags(imported.batch, ignoredConflictKeys);
       const flaggedVisible = Array.from(panel.querySelectorAll('.ocr-cell-flagged')).filter(el => !el.hidden && !el.closest('[hidden]')).length;
-      const conflicting = imported.batch.reduce((count, item) =>
-        count + item.cells.filter(cell => cell.conflict && !ignoredConflictKeys.has(cell.key)).length, 0);
       const issues = [...failures, ...warnings, ...(loanWarning ? [loanWarning] : [])];
-      if (conflicting) issues.push(`${conflicting} ô mâu thuẫn cần sửa trong bảng`);
-      if (flaggedVisible) issues.push(`Đã đánh dấu chấm đỏ ${flaggedVisible} ô cần kiểm tra`);
+      if (activeConflicts) {
+        const preview = flaggedItems.slice(0, 2).join('; ');
+        issues.push(`${activeConflicts} ô mâu thuẫn cần kiểm tra${preview ? ` (${preview}${flaggedItems.length > 2 ? '…' : ''})` : ''}`);
+      } else if (flaggedVisible) {
+        issues.push(`Đã đánh dấu chấm đỏ ${flaggedVisible} ô cần kiểm tra`);
+      }
       setStatus(`Đã đọc ${read}/${batch.length} ảnh.${imported.results.length ? ' Đã điền số liệu vào bảng.' : ''}${issues.length ? ' ' + issues.join(' · ') : ''}`, Boolean(issues.length));
       if (imported.results.length) document.dispatchEvent(new Event('bi:scan-complete'));
     } finally {
@@ -2715,7 +2773,8 @@
     if (type === 'people') return employeeReports(snapshot, people);
     if (type === 'realtime') {
       const totals = snapshot.realtime;
-      const target = roundAmount(totals.target ?? allocation?.amount ?? totals.sourceTarget);
+      const rawTarget = totals.target ?? allocation?.amount ?? totals.sourceTarget;
+      const target = Number.isFinite(rawTarget) ? Math.round(rawTarget) : null;
       const revenue = totals.actual;
       const rFactor = realtimeLinearFactor(totals.time);
       const forecast = totals.forecast ?? (Number.isFinite(revenue) && Number.isFinite(rFactor) ? roundAmount(revenue * rFactor) : null);
@@ -2790,9 +2849,10 @@
         }), [5, 6]),
     ];
     if (goal.showDay) {
-      const amount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
+      const rawAmount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
+      const amount = Number.isFinite(rawAmount) ? Math.round(rawAmount) : null;
       blocks.push(Object.assign(
-        section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[roundAmount(amount), Number.isFinite(amount) ? roundAmount(amount * 0.35) : null]]),
+        section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[amount, Number.isFinite(amount) ? Math.round(amount * 0.35) : null]]),
         { accent: 'dayGoal' },
       ));
       const [year, month] = date.split('-').map(Number);
