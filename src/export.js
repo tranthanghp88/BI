@@ -191,23 +191,28 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
       }
       const span = spans.reduce((sum, amount) => sum + amount, 0);
       if (!matrix) {
-        const badge = personal && !first ? block.badge : null;
+        const badge = !first ? block.badge : null;
         const headRow = top++;
         if (badge?.text && span >= 3) {
-          sheet.mergeCells(headRow, start, headRow, start + span - 3);
-          sheet.mergeCells(headRow, start + span - 2, headRow, start + span - 1);
+          const badgeSpan = personal ? 2 : 1;
+          if (span - badgeSpan > 1) sheet.mergeCells(headRow, start, headRow, start + span - badgeSpan - 1);
+          if (badgeSpan > 1) sheet.mergeCells(headRow, start + span - badgeSpan, headRow, start + span - 1);
           const heading = sheet.getCell(headRow, start);
           heading.value = section;
-          styleCell(heading, { fill: 'DBE9F9', color: '173C6B', size: 11, bold: true, align: 'left' });
-          personalBorders(heading, { left: true, right: false, top: false });
-          const badgeCell = sheet.getCell(headRow, start + span - 2);
+          styleCell(heading, {
+            fill: personal ? 'DBE9F9' : '083A8D',
+            color: personal ? '173C6B' : 'FFFFFF',
+            size: 11, bold: true, align: 'left',
+          });
+          if (personal) personalBorders(heading, { left: true, right: false, top: false });
+          const badgeCell = sheet.getCell(headRow, start + span - badgeSpan);
           badgeCell.value = badge.text;
           styleCell(badgeCell, {
             fill: badge.good ? 'DFF4E7' : 'FDE6E8',
             color: badge.good ? '08783F' : 'BD2130',
             size: 11, bold: true, align: 'center',
           });
-          personalBorders(badgeCell, { left: false, right: true, top: false });
+          if (personal) personalBorders(badgeCell, { left: false, right: true, top: false });
           const headingRow = sheet.getRow(headRow);
           headingRow.height = Math.max(headingRow.height || 0, 24);
         } else {
@@ -247,7 +252,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.0%'
             : goalStyle || Number.isInteger(cell.value) ? '#,##0' : '#,##0.0';
           const projected = !header && numeric && ['% dự kiến','% HT','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(label);
-          const personalThreeTier = personal && projected && label === '% dự kiến';
+          const personalThreeTier = projected && ((personal && label === '% dự kiến') || (revenueSummary === 'realtime' && label === '% HT ngày'));
           const doneGoal = !header && label === 'Còn lại' && (value === 'Đạt' || value === 'Đã về số');
           const ratioMatch = !header && label === 'Thi đua NH' && typeof value === 'string' ? value.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
           const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;

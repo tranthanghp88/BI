@@ -173,8 +173,15 @@ test('cleans trailing single-letter OCR badges and matches truncated long catego
   assert.equal(cleanMobileHeading('Pong hd & Smartwatch'), 'Đồng hồ & Smartwatch');
   assert.equal(cleanMobileHeading('Sim+ VAS pĩ'), 'SIM + VAS');
   assert.equal(cleanMobileHeading('Vay tién mit & Mỡ thẻ'), 'Vay tiền mặt & Mở thẻ');
+  assert.equal(cleanMobileHeading('4 Điện thoại Oppo'), 'Điện thoại OPPO');
+  assert.equal(cleanMobileHeading('Ww TiviTCL'), 'Tivi TCL');
+  assert.equal(cleanMobileHeading('Máy lọc nướcDT'), 'Máy lọc nước');
+  assert.equal(cleanMobileHeading('CE Samsung DT'), 'CE Samsung');
 
   const userCategories = [
+    'CE Samsung',
+    'Tivi TCL',
+    'Máy lọc nước',
     'Máy giặt, Máy sấy, Máy rửa chén',
     'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm',
     'Điện thoại OPPO',
@@ -189,6 +196,10 @@ test('cleans trailing single-letter OCR badges and matches truncated long catego
   assert.equal(matchCategoryName('Hút bụi J Máy Loc KK [ Hat Am', userCategories), 'Hút bụi / Máy Lọc KK / Hút Ẩm / Tạo Ẩm');
   assert.equal(matchCategoryName('Điều hòa Inverter công su...', userCategories), 'Điều hòa Inverter công suất lớn 2 chiều');
   assert.equal(matchCategoryName('Điện thoại OPPO', userCategories), 'Điện thoại OPPO');
+  assert.equal(matchCategoryName('4 Điện thoại Oppo', userCategories), 'Điện thoại OPPO');
+  assert.equal(matchCategoryName('Ww TiviTCL DT', userCategories), 'Tivi TCL');
+  assert.equal(matchCategoryName('k Máy lọc nướcDT', userCategories), 'Máy lọc nước');
+  assert.equal(matchCategoryName('CE Samsung', userCategories), 'CE Samsung');
   assert.equal(matchCategoryName('Bảo hiểm tổng', userCategories), 'Bảo hiểm tổng');
   assert.equal(matchCategoryName('Ngành hàng hoàn toàn mới', userCategories), 'Ngành hàng hoàn toàn mới');
 });

@@ -42,13 +42,24 @@ function parsePercent(text) {
 const normalizedName = value => value.normalize('NFD').replace(/\p{M}/gu, '').replace(/[đĐ]/g, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
 
 function cleanMobileHeading(text) {
-  const label = text.replace(/^[^\p{L}\p{N}]+|^(?:Wr|Ñ|[Y★☆*•●])\s+/gu, '')
-    .replace(/\s*[|[\](]?\s*(?:DT|ĐT|Dĩ|Di|pĩ|pi|Dpr|opt|SL|St|SI|5L|OT|oT|5T|pr|pt|bt|br|bor|or|b7|57|of)\s*[\])|]*$/i, '')
+  let label = String(text || '').trim();
+  // Strip leading icons/symbols and OCR artifacts of star icons (e.g. "4 Điện thoại Oppo", "Ww TiviTCL", "Wr ...", "Fr ...").
+  for (let pass = 0; pass < 2; pass++) {
+    label = label
+      .replace(/^[^\p{L}\p{N}]+/gu, '')
+      .replace(/^(?!T\d{1,2}\s*-)(?:\d\s+|(?:[Ww][wrfv]?|[Ff]r|[Yy]|Ñ|[★☆*•●])\s+)/u, '')
+      .trim();
+  }
+  label = label
+    .replace(/(?<=[\p{Ll}])(?:DT|SL)\s*$/u, '')
+    .replace(/\s*[|[\](]?\s*(?:DT|ĐT|D7|Dr|D1|BT|QT|0T|Dĩ|Di|pĩ|pi|Dpr|opt|SL|St|SI|5L|OT|oT|5T|pr|pt|bt|br|bor|or|b7|57|of)\s*[\])|]*$/i, '')
     .replace(/\s+[|[\](]?\s*[DbBptos]\s*[\])|]*$/, '')
     .replace(/[|.\u2026\]]+$/, '')
     .replace(/HC\)\s*&\s*Ví\s*trả\s*sau/i, 'HC) & Ví trả sau').trim();
   const key = normalizedName(label).replace(/[^a-z0-9]/g, '');
   const labels = {
+    cesamsung: 'CE Samsung',
+    dienthoaioppo: 'Điện thoại OPPO',
     baohiemteng: 'Bảo hiểm tổng',
     baohiemtong: 'Bảo hiểm tổng',
     baohiemncc: 'Bảo hiểm NCC',
@@ -591,9 +602,6 @@ function matchCategoryName(rawLabel, candidates = []) {
   if (!raw || !candidates.length) return raw;
   const compact = value => normalizedName(value).replace(/[^a-z0-9]/g, '');
   const clean = value => normalizedName(value).replace(/[.\u2026]+$/, '').trim();
-  const sClean = clean(raw);
-  const sComp = compact(sClean);
-  if (!sComp) return raw;
   const unique = [];
   const seen = new Set();
   for (const item of candidates) {
@@ -603,31 +611,62 @@ function matchCategoryName(rawLabel, candidates = []) {
     seen.add(key);
     unique.push({ name, clean: key, comp: compact(key) });
   }
-  const exact = unique.find(c => c.clean === sClean || c.comp === sComp);
-  if (exact) return exact.name;
-  // Prefix match (~15 raw chars or >=11 compact alphanumeric chars) for truncated long categories.
-  const prefixMatches = unique.filter(c => {
-    if (sClean.length >= 12 && c.clean.startsWith(sClean)) return true;
-    if (sComp.length >= 10 && c.comp.startsWith(sComp)) return true;
-    if (sClean.length >= 15 && c.clean.length >= 15 && c.clean.slice(0, 15) === sClean.slice(0, 15)) return true;
-    if (sComp.length >= 12 && c.comp.length >= 12 && c.comp.slice(0, 12) === sComp.slice(0, 12)) return true;
-    if (c.comp.length >= 10 && sComp.startsWith(c.comp) && sComp.length - c.comp.length <= 2) return true;
-    return false;
-  });
-  if (prefixMatches.length === 1) return prefixMatches[0].name;
-  if (sComp.length >= 10) {
-    const len = Math.min(15, sComp.length);
-    const maxDist = len >= 12 ? 2 : 1;
-    const scored = unique
-      .filter(c => c.comp.length >= len)
-      .map(c => ({ name: c.name, dist: editDistance(sComp.slice(0, len), c.comp.slice(0, len)) }))
-      .filter(item => item.dist <= maxDist)
-      .sort((a, b) => a.dist - b.dist);
-    if (scored.length === 1 || (scored.length > 1 && scored[0].dist < scored[1].dist)) {
-      return scored[0].name;
+  const tryMatch = text => {
+    const sClean = clean(text);
+    const sComp = compact(sClean);
+    if (!sComp) return null;
+    const exact = unique.find(c => c.clean === sClean || c.comp === sComp);
+    if (exact) return exact.name;
+    // Prefix match (~15 raw chars or >=11 compact alphanumeric chars) for truncated long categories.
+    const prefixMatches = unique.filter(c => {
+      if (sClean.length >= 12 && c.clean.startsWith(sClean)) return true;
+      if (sComp.length >= 10 && c.comp.startsWith(sComp)) return true;
+      if (sClean.length >= 15 && c.clean.length >= 15 && c.clean.slice(0, 15) === sClean.slice(0, 15)) return true;
+      if (sComp.length >= 12 && c.comp.length >= 12 && c.comp.slice(0, 12) === sComp.slice(0, 12)) return true;
+      if (c.comp.length >= 10 && sComp.startsWith(c.comp) && sComp.length - c.comp.length <= 2) return true;
+      return false;
+    });
+    if (prefixMatches.length === 1) return prefixMatches[0].name;
+    if (sComp.length >= 10) {
+      const len = Math.min(15, sComp.length);
+      const maxDist = len >= 12 ? 2 : 1;
+      const scored = unique
+        .filter(c => c.comp.length >= len)
+        .map(c => ({ name: c.name, dist: editDistance(sComp.slice(0, len), c.comp.slice(0, len)) }))
+        .filter(item => item.dist <= maxDist)
+        .sort((a, b) => a.dist - b.dist);
+      if (scored.length === 1 || (scored.length > 1 && scored[0].dist < scored[1].dist)) {
+        return scored[0].name;
+      }
     }
+    return null;
+  };
+  const direct = tryMatch(raw);
+  if (direct) return direct;
+  const cleaned = cleanMobileHeading(raw);
+  if (cleaned && cleaned !== raw) {
+    const byCleaned = tryMatch(cleaned);
+    if (byCleaned) return byCleaned;
   }
-  return raw;
+  // Try stripping a stray 1-2 char leading OCR icon token (e.g. "4 Điện thoại Oppo", "Ww TiviTCL", "k Máy lọc nước")
+  // or stray trailing DT/SL token ONLY if it cleanly matches a known candidate.
+  const variants = new Set();
+  const base = cleaned || raw;
+  const noTrail = base
+    .replace(/(?<=[\p{Ll}])(?:DT|SL)\s*$/u, '')
+    .replace(/\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|[A-Za-z])\s*$/i, '').trim();
+  if (noTrail && noTrail !== base) variants.add(noTrail);
+  const noLead = base.replace(/^[^\s]{1,2}\s+(?=[\p{L}])/u, '').trim();
+  if (noLead && noLead !== base) variants.add(noLead);
+  const noBoth = noLead
+    .replace(/(?<=[\p{Ll}])(?:DT|SL)\s*$/u, '')
+    .replace(/\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|[A-Za-z])\s*$/i, '').trim();
+  if (noBoth && noBoth !== noLead) variants.add(noBoth);
+  for (const variant of variants) {
+    const matched = tryMatch(variant);
+    if (matched) return matched;
+  }
+  return cleaned || raw;
 }
 
 module.exports = { linesFromTsv, parseScreenshot, parseExportedCompetition, mergeScans, cleanCategory, cleanMobileHeading, matchCategoryName, parseNumber, parsePercent, recordIssues, refineMobileNames, chooseBestName, accentCount, lineBox, attachEvidence };

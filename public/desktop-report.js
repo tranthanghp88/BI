@@ -70,7 +70,7 @@
         </div>
         <p class="status" data-target-preview data-day-allocation aria-live="polite"></p>
       </fieldset>
-      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend>Chỉ số siêu thị</legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => key !== 'target').map(([key, label]) => `<label${(kind === 'store' && hiddenStoreMetrics.has(key)) || (kind === 'realtime' && hiddenRealtimeMetrics.has(key)) ? ' hidden' : ''}>${label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
+      ${Object.entries(totals).map(([kind, fields]) => `<fieldset data-template="${kind}"><legend><span class="summary-title">Chỉ số siêu thị</span><span class="ocr-alert-badge" data-alert-badge hidden></span></legend><div class="dashboard-fields">${Object.entries(fields).filter(([key]) => key !== 'target').map(([key, label]) => `<label${(kind === 'store' && hiddenStoreMetrics.has(key)) || (kind === 'realtime' && hiddenRealtimeMetrics.has(key)) ? ' hidden' : ''}>${label}<input name="${kind}_${key}" data-numeric="decimal" inputmode="decimal"></label>`).join('')}</div></fieldset>`).join('')}
       <fieldset data-template="realtime"><legend>Thời điểm lấy số</legend><label>Giờ cập nhật<input type="time" name="realtimeTime"></label></fieldset>
       <fieldset data-template="store"><legend>Mục tiêu</legend>
         <div class="dashboard-fields">
@@ -84,7 +84,8 @@
         </div>
       </fieldset>
       ${Object.entries(columns).map(([kind, labels]) => `
-        <details data-editor="${kind}"><summary>${{people:'Số liệu nhân viên và nhận xét',categories:'Ngành hàng siêu thị theo ngày',monthly:'Ngành hàng siêu thị lũy kế',detail:'Thi đua theo từng nhân viên'}[kind]}</summary>
+        <details data-editor="${kind}"><summary><span class="summary-title">${{people:'Số liệu nhân viên và nhận xét',categories:'Ngành hàng siêu thị theo ngày',monthly:'Ngành hàng siêu thị lũy kế',detail:'Thi đua theo từng nhân viên'}[kind]}</span><span class="ocr-alert-badge" data-alert-badge hidden></span></summary>
+          <div class="ocr-alert-summary-bar" data-alert-bar hidden><span data-alert-summary></span><button type="button" class="link-button" data-alert-next>Tới ô cần kiểm tra</button></div>
           ${kind === 'detail' ? '<div class="detail-filters"><label>Lọc User<select data-detail-filter="user"><option value="">Tất cả nhân viên</option></select></label><label>Lọc Ngành hàng<select data-detail-filter="category"><option value="">Tất cả ngành hàng</option></select></label><button type="button" class="link-button" data-detail-filter-clear hidden>Xóa lọc</button><span class="subtle" data-detail-filter-count></span></div>' : ''}
           <div class="table-scroll"><table><thead><tr>${Object.entries(labels).map(([key, label]) => `<th scope="col" data-col="${key}"${(kind === 'monthly' && key === 'unit') || (kind === 'people' && hiddenPeopleCols.has(key)) ? ' hidden' : ''}>${label}</th>`).join('')}<th></th></tr></thead><tbody data-rows="${kind}"></tbody></table></div>
           <button type="button" class="button secondary" data-add="${kind}">Thêm dòng</button>
@@ -185,13 +186,26 @@
     }
     return row[b.length];
   }
+  function cleanCategoryNoise(rawLabel) {
+    let label = String(rawLabel || '').trim();
+    for (let pass = 0; pass < 2; pass++) {
+      label = label
+        .replace(/^[^\p{L}\p{N}]+/gu, '')
+        .replace(/^(?!T\d{1,2}\s*-)(?:\d\s+|(?:[Ww][wrfv]?|[Ff]r|[Yy]|Ñ|[★☆*•●])\s+)/u, '')
+        .trim();
+    }
+    label = label
+      .replace(/(?<=[\p{Ll}])(?:DT|SL)\s*$/u, '')
+      .replace(/\s*[|[\](]?\s*(?:DT|ĐT|D7|Dr|D1|BT|QT|0T|Dĩ|Di|pĩ|pi|Dpr|opt|SL|St|SI|5L|OT|oT|5T|pr|pt|bt|br|bor|or|b7|57|of)\s*[\])|]*$/i, '')
+      .replace(/\s+[|[\](]?\s*[DbBptos]\s*[\])|]*$/, '')
+      .replace(/[|.\u2026\]]+$/, '')
+      .trim();
+    return label;
+  }
   function matchCategoryName(rawLabel, candidates) {
     const raw = String(rawLabel || '').trim();
-    if (!raw || !candidates?.length) return raw;
+    if (!raw || !candidates?.length) return cleanCategoryNoise(raw) || raw;
     const clean = value => normalizeName(value).replace(/[.\u2026]+$/, '').trim();
-    const sClean = clean(raw);
-    const sComp = compactCategory(sClean);
-    if (!sComp) return raw;
     const unique = [];
     const seen = new Set();
     for (const item of candidates) {
@@ -201,28 +215,76 @@
       seen.add(key);
       unique.push({ name, clean: key, comp: compactCategory(key) });
     }
-    const exact = unique.find(c => c.clean === sClean || c.comp === sComp);
-    if (exact) return exact.name;
-    const prefixMatches = unique.filter(c => {
-      if (sClean.length >= 12 && c.clean.startsWith(sClean)) return true;
-      if (sComp.length >= 10 && c.comp.startsWith(sComp)) return true;
-      if (sClean.length >= 15 && c.clean.length >= 15 && c.clean.slice(0, 15) === sClean.slice(0, 15)) return true;
-      if (sComp.length >= 12 && c.comp.length >= 12 && c.comp.slice(0, 12) === sComp.slice(0, 12)) return true;
-      if (c.comp.length >= 10 && sComp.startsWith(c.comp) && sComp.length - c.comp.length <= 2) return true;
-      return false;
-    });
-    if (prefixMatches.length === 1) return prefixMatches[0].name;
-    if (sComp.length >= 10) {
-      const len = Math.min(15, sComp.length);
-      const maxDist = len >= 12 ? 2 : 1;
-      const scored = unique
-        .filter(c => c.comp.length >= len)
-        .map(c => ({ name: c.name, dist: editDistance(sComp.slice(0, len), c.comp.slice(0, len)) }))
-        .filter(item => item.dist <= maxDist)
-        .sort((a, b) => a.dist - b.dist);
-      if (scored.length === 1 || (scored.length > 1 && scored[0].dist < scored[1].dist)) return scored[0].name;
+    const tryMatch = text => {
+      const sClean = clean(text);
+      const sComp = compactCategory(sClean);
+      if (!sComp) return null;
+      const exact = unique.find(c => c.clean === sClean || c.comp === sComp);
+      if (exact) return exact.name;
+      const prefixMatches = unique.filter(c => {
+        if (sClean.length >= 12 && c.clean.startsWith(sClean)) return true;
+        if (sComp.length >= 10 && c.comp.startsWith(sComp)) return true;
+        if (sClean.length >= 15 && c.clean.length >= 15 && c.clean.slice(0, 15) === sClean.slice(0, 15)) return true;
+        if (sComp.length >= 12 && c.comp.length >= 12 && c.comp.slice(0, 12) === sComp.slice(0, 12)) return true;
+        if (c.comp.length >= 10 && sComp.startsWith(c.comp) && sComp.length - c.comp.length <= 2) return true;
+        return false;
+      });
+      if (prefixMatches.length === 1) return prefixMatches[0].name;
+      if (sComp.length >= 10) {
+        const len = Math.min(15, sComp.length);
+        const maxDist = len >= 12 ? 2 : 1;
+        const scored = unique
+          .filter(c => c.comp.length >= len)
+          .map(c => ({ name: c.name, dist: editDistance(sComp.slice(0, len), c.comp.slice(0, len)) }))
+          .filter(item => item.dist <= maxDist)
+          .sort((a, b) => a.dist - b.dist);
+        if (scored.length === 1 || (scored.length > 1 && scored[0].dist < scored[1].dist)) return scored[0].name;
+      }
+      return null;
+    };
+    const direct = tryMatch(raw);
+    if (direct) return direct;
+    const cleaned = cleanCategoryNoise(raw);
+    if (cleaned && cleaned !== raw) {
+      const byCleaned = tryMatch(cleaned);
+      if (byCleaned) return byCleaned;
     }
-    return raw;
+    const base = cleaned || raw;
+    const variants = new Set();
+    const noTrail = base
+      .replace(/(?<=[\p{Ll}])(?:DT|SL)\s*$/u, '')
+      .replace(/\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|[A-Za-z])\s*$/i, '').trim();
+    if (noTrail && noTrail !== base) variants.add(noTrail);
+    const noLead = base.replace(/^[^\s]{1,2}\s+(?=[\p{L}])/u, '').trim();
+    if (noLead && noLead !== base) variants.add(noLead);
+    const noBoth = noLead
+      .replace(/(?<=[\p{Ll}])(?:DT|SL)\s*$/u, '')
+      .replace(/\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|[A-Za-z])\s*$/i, '').trim();
+    if (noBoth && noBoth !== noLead) variants.add(noBoth);
+    for (const variant of variants) {
+      const matched = tryMatch(variant);
+      if (matched) return matched;
+    }
+    return cleaned || raw;
+  }
+  function suspiciousCategoryReason(name, knownRosterNames = []) {
+    const text = String(name || '').trim();
+    if (!text) return '';
+    if (knownRosterNames.length) {
+      const key = normalizeName(text);
+      const matchedRoster = knownRosterNames.some(item => normalizeName(item) === key);
+      if (matchedRoster) return '';
+      return `Tên ngành hàng "${text}" chưa khớp với Danh sách NH đã thiết lập — cần kiểm tra lại.`;
+    }
+    if (/^\d+\s+/.test(text)) return `Tên ngành hàng "${text}" có số lạ ở đầu (nghi do icon ngôi sao OCR).`;
+    if (/^(?:[Ww][wrfv]?|[Ff]r|Ñ|[★☆*•●])\s+/u.test(text)) return `Tên ngành hàng "${text}" có ký tự lạ ở đầu (nghi do icon ngôi sao OCR).`;
+    if (/(?<=[\p{Ll}])(?:DT|SL)\s*$/u.test(text) || /\s+(?:DT|ĐT|SL|D7|Dr|D1|BT|QT|0T|Dĩ|pĩ)\s*$/i.test(text)) {
+      return `Tên ngành hàng "${text}" có thể vẫn dính ký tự DT/SL ở cuối.`;
+    }
+    if (/[\p{Ll}][A-Z]{2,}/u.test(text) && !/\b(?:iPhone|iPad|MacBook|SmartTV|eBill|eSIM)\b/i.test(text)) {
+      return `Tên ngành hàng "${text}" bị dính chữ hoa/thường bất thường — cần kiểm tra lại.`;
+    }
+    return '';
   }
   const pct = value => Number.isFinite(value) ? value / 100 : null;
   const roundAmount = value => Number.isFinite(value) ? Number(value.toFixed(2)) : null;
@@ -1110,6 +1172,7 @@
     if (output) output.textContent = '';
     detailUserFilter.value = '';
     detailCategoryFilter.value = '';
+    clearOcrFlags();
     showCompetition(capture());
     refreshDetailFilters();
   }
@@ -1476,6 +1539,7 @@
       row.remove();
       if (kind === 'detail') refreshDetailFilters();
       if (kind !== 'people') showCompetition(capture());
+      refreshOcrAlertBadges();
     };
     row.insertCell().append(remove);
     if (kind === 'detail') refreshDetailFilters();
@@ -1636,7 +1700,8 @@
     for (const section of panel.querySelectorAll('[data-template]')) section.hidden = section.dataset.template !== choice.value;
     const peopleEditor = panel.querySelector('[data-editor=people]');
     peopleEditor.hidden = false;
-    peopleEditor.querySelector(':scope > summary').textContent = isRealtime ? 'Doanh thu nhân viên trong ngày' : 'Số liệu nhân viên và nhận xét';
+    const peopleSummaryTitle = peopleEditor.querySelector(':scope > summary .summary-title');
+    if (peopleSummaryTitle) peopleSummaryTitle.textContent = isRealtime ? 'Doanh thu nhân viên trong ngày' : 'Số liệu nhân viên và nhận xét';
     for (const cell of peopleEditor.querySelectorAll('[data-col]')) {
       cell.hidden = hiddenPeopleCols.has(cell.dataset.col) || (isRealtime && !realtimePeopleCols.has(cell.dataset.col));
     }
@@ -1653,6 +1718,7 @@
     updateGoalFields();
     showTargetAllocation();
     recalculateDerivedFields();
+    refreshOcrAlertBadges();
     canvas.hidden = true;
   }
   choice.addEventListener('change', updateType);
@@ -2249,6 +2315,208 @@
     cloudOverview = false;
     return warning;
   }
+  function clearOcrFlags() {
+    for (const el of panel.querySelectorAll('.ocr-cell-flagged')) {
+      el.classList.remove('ocr-cell-flagged');
+      delete el.dataset.ocrFlag;
+      el.removeAttribute('title');
+      for (const ctrl of el.querySelectorAll('input, select, textarea')) {
+        if (ctrl.dataset.ocrFlagTitle) {
+          ctrl.removeAttribute('title');
+          delete ctrl.dataset.ocrFlagTitle;
+        }
+      }
+    }
+    refreshOcrAlertBadges();
+  }
+  function flagInputElement(input, reason) {
+    if (!input) return;
+    const host = input.closest('td, label');
+    if (!host) return;
+    const prev = host.dataset.ocrFlag || '';
+    const next = prev && !prev.includes(reason) ? `${prev} · ${reason}` : reason;
+    host.classList.add('ocr-cell-flagged');
+    host.dataset.ocrFlag = next;
+    host.title = next;
+    input.title = next;
+    input.dataset.ocrFlagTitle = '1';
+  }
+  function clearFlagForInput(input) {
+    const host = input?.closest?.('.ocr-cell-flagged');
+    if (!host) return;
+    host.classList.remove('ocr-cell-flagged');
+    delete host.dataset.ocrFlag;
+    host.removeAttribute('title');
+    if (input.dataset.ocrFlagTitle) {
+      input.removeAttribute('title');
+      delete input.dataset.ocrFlagTitle;
+    }
+    refreshOcrAlertBadges();
+  }
+  function refreshOcrAlertBadges() {
+    const sections = [
+      ...panel.querySelectorAll('details[data-editor]'),
+      ...panel.querySelectorAll('fieldset[data-template]'),
+    ];
+    for (const sec of sections) {
+      const badge = sec.querySelector(':scope > summary [data-alert-badge], :scope > legend [data-alert-badge]');
+      if (!badge) continue;
+      const flagged = Array.from(sec.querySelectorAll('.ocr-cell-flagged')).filter(el => !el.hidden && !el.closest('[hidden]'));
+      if (flagged.length) {
+        badge.innerHTML = `<span class="ocr-alert-dot"></span><span>${flagged.length} cần kiểm tra</span>`;
+        badge.hidden = false;
+        badge.title = 'Bấm để tới ô cần kiểm tra';
+      } else {
+        badge.hidden = true;
+        badge.textContent = '';
+      }
+      const bar = sec.querySelector(':scope > [data-alert-bar]');
+      if (bar) {
+        if (flagged.length) {
+          bar.hidden = false;
+          const summary = bar.querySelector('[data-alert-summary]');
+          const firstReason = flagged[0].dataset.ocrFlag || 'Có ô OCR mâu thuẫn hoặc độ tin cậy thấp.';
+          if (summary) summary.textContent = `Có ${flagged.length} ô cần kiểm tra (VD: ${firstReason})`;
+        } else {
+          bar.hidden = true;
+        }
+      }
+    }
+  }
+  function focusNextFlagged(container) {
+    if (!container) return;
+    if (container.tagName === 'DETAILS') container.open = true;
+    const flagged = Array.from(container.querySelectorAll('.ocr-cell-flagged')).filter(el => !el.hidden && !el.closest('[hidden]'));
+    if (!flagged.length) return;
+    const idx = Number(container.dataset.alertCursor || 0) % flagged.length;
+    container.dataset.alertCursor = String(idx + 1);
+    const target = flagged[idx];
+    const input = target.querySelector('input, select, textarea') || target;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+    if (typeof input.focus === 'function') input.focus({ preventScroll: true });
+  }
+  panel.addEventListener('click', event => {
+    const badge = event.target.closest('[data-alert-badge]');
+    if (badge) {
+      event.preventDefault();
+      event.stopPropagation();
+      focusNextFlagged(badge.closest('details, fieldset'));
+      return;
+    }
+    const nextBtn = event.target.closest('[data-alert-next]');
+    if (nextBtn) {
+      focusNextFlagged(nextBtn.closest('details, fieldset'));
+    }
+  });
+  panel.addEventListener('input', event => {
+    if (event.target.matches('input, select, textarea')) clearFlagForInput(event.target);
+  });
+  panel.addEventListener('change', event => {
+    if (event.target.matches('input, select, textarea')) clearFlagForInput(event.target);
+  });
+  function flagSuspiciousCategoriesInTables() {
+    const rosterCatNames = rosterCategories.map(c => c.name);
+    for (const kind of ['monthly', 'categories', 'detail']) {
+      for (const tr of tbody(kind).rows) {
+        const nameInput = tr.querySelector('[data-key="name"]');
+        if (!nameInput || !nameInput.value.trim()) continue;
+        const reason = suspiciousCategoryReason(nameInput.value, rosterCatNames);
+        if (reason) flagInputElement(nameInput, reason);
+      }
+    }
+  }
+  function applyOcrFlags(batch, ignoredKeys = new Set()) {
+    clearOcrFlags();
+    const knownCategories = [...rosterCategories.map(c => c.name), ...categoryNames(capture())];
+    const resolveCatKey = label => normalizeName(matchCategoryName(label, knownCategories));
+    const { byId: rosterById } = rosterLookup();
+    // Collect conflicting values per metric so tooltip shows concrete numbers.
+    const conflictValues = new Map();
+    for (const entry of batch) {
+      for (const cell of entry.cells || []) {
+        if (!cell.conflict || ignoredKeys.has(cell.key)) continue;
+        const metric = cell.key === 'revenue' && entry.result.employeeRevenueColumn ? 'employeeRevenue' : cell.key;
+        const mKey = [entry.result.kind, cell.group || String(cell.row || '').normalize('NFD').replace(/\p{M}/gu, ''), metric].join('|');
+        if (!conflictValues.has(mKey)) conflictValues.set(mKey, new Set());
+        if (cell.value != null) conflictValues.get(mKey).add(typeof cell.value === 'number' ? formatInputNumber(cell.value) : String(cell.value));
+      }
+    }
+    const findRow = (kind, predicate) => Array.from(tbody(kind).rows).find(predicate);
+    const valOf = (tr, key) => tr.querySelector(`[data-key="${key}"]`)?.value?.trim() || '';
+    for (const entry of batch) {
+      const res = entry.result;
+      for (const cell of entry.cells || []) {
+        if (ignoredKeys.has(cell.key)) continue;
+        const needsFlag = Boolean(cell.conflict || cell.status === 'error' || cell.status === 'review');
+        if (!needsFlag) continue;
+        const metric = cell.key === 'revenue' && res.employeeRevenueColumn ? 'employeeRevenue' : cell.key;
+        const mKey = [res.kind, cell.group || String(cell.row || '').normalize('NFD').replace(/\p{M}/gu, ''), metric].join('|');
+        const vals = conflictValues.get(mKey);
+        const reason = cell.conflict
+          ? `Mâu thuẫn giữa các ảnh${vals?.size ? `: ${[...vals].join(' vs ')}` : ''}`
+          : (cell.error || (Number.isFinite(cell.confidence)
+            ? `Độ tin cậy OCR thấp (${Math.round(cell.confidence)}%) — cần kiểm tra lại`
+            : 'Ô OCR chưa chắc chắn — cần kiểm tra lại'));
+        const p = cell.path || [];
+        if ((res.kind === 'store' || res.kind === 'realtime') && p[0] === 'values') {
+          const input = field(`${res.kind}_${cell.key}`);
+          if (input && !input.closest('[hidden]')) flagInputElement(input, reason);
+          continue;
+        }
+        if (res.kind === 'people' && p[0] === 'rows') {
+          const src = res.rows?.[p[1]];
+          if (!src) continue;
+          const sid = String(src.id || '').toLowerCase();
+          const sname = normalizeName(src.name || '');
+          const tr = findRow('people', row => (sid && valOf(row, 'id').toLowerCase() === sid) || (sname && normalizeName(valOf(row, 'name')) === sname));
+          if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
+          continue;
+        }
+        if (res.kind === 'categories' && p[0] === 'rows') {
+          const src = res.rows?.[p[1]];
+          if (!src) continue;
+          const ckey = resolveCatKey(src.name);
+          const tr = findRow('categories', row => normalizeName(valOf(row, 'name')) === ckey);
+          if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
+          continue;
+        }
+        if (p[0] === 'detail' && res.detail) {
+          if (p[1] === 'employees') {
+            const emp = res.detail.employees?.[p[2]];
+            if (!emp) continue;
+            const sid = String(emp.id || '').toLowerCase();
+            if (cell.key === 'name' && sid && rosterById.has(sid)) continue;
+            const tr = findRow('people', row => sid && valOf(row, 'id').toLowerCase() === sid);
+            if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
+          } else if (p[1] === 'categories') {
+            const cat = res.detail.categories?.[p[2]];
+            if (!cat) continue;
+            const ckey = resolveCatKey(cat.label);
+            // If label matched a Roster NH cleanly, auto-fixed silently (no red dot per user preference).
+            if (cell.key === 'label' && rosterCategories.some(rc => normalizeName(rc.name) === ckey)) continue;
+            const col = cell.key === 'shopActual' ? 'actual' : cell.key === 'shopTarget' ? 'target' : cell.key === 'label' ? 'name' : cell.key;
+            const tr = findRow('monthly', row => normalizeName(valOf(row, 'name')) === ckey);
+            if (tr) flagInputElement(tr.querySelector(`[data-key="${col}"]`), reason);
+          } else if (p[1] === 'records') {
+            const rec = res.detail.records?.[p[2]];
+            if (!rec) continue;
+            const cat = res.detail.categories?.find(c => c.id === rec.categoryId);
+            const ckey = cat ? resolveCatKey(cat.label) : normalizeName(rec.categoryId);
+            const sid = String(rec.employeeId || '').toLowerCase();
+            const basis = res.basis || 'monthly';
+            const tr = findRow('detail', row =>
+              valOf(row, 'id').toLowerCase() === sid &&
+              normalizeName(valOf(row, 'name')) === ckey &&
+              valOf(row, 'basis') === basis);
+            if (tr) flagInputElement(tr.querySelector(`[data-key="${cell.key}"]`), reason);
+          }
+        }
+      }
+    }
+    flagSuspiciousCategoriesInTables();
+    refreshOcrAlertBadges();
+  }
+
   $('scanBtn').addEventListener('click', async () => {
     if (!files.length || scanning) return;
     scanning = true;
@@ -2285,6 +2553,9 @@
       diagnostics.hidden = false;
       reviewLastScan.onclick = () => BIOcrReview.open(staged, results => {
         applyScannedResults(results);
+        clearOcrFlags();
+        flagSuspiciousCategoriesInTables();
+        refreshOcrAlertBadges();
         if (results.length) document.dispatchEvent(new Event('bi:scan-complete'));
       }, capture().people, { selected: batch.length, read });
       reviewLastScan.hidden = staged.length === 0;
@@ -2296,10 +2567,13 @@
         ignoredConflictKeys.add('target');
         ignoredConflictKeys.add('shopTarget');
       }
+      applyOcrFlags(imported.batch, ignoredConflictKeys);
+      const flaggedVisible = Array.from(panel.querySelectorAll('.ocr-cell-flagged')).filter(el => !el.hidden && !el.closest('[hidden]')).length;
       const conflicting = imported.batch.reduce((count, item) =>
         count + item.cells.filter(cell => cell.conflict && !ignoredConflictKeys.has(cell.key)).length, 0);
       const issues = [...failures, ...warnings, ...(loanWarning ? [loanWarning] : [])];
       if (conflicting) issues.push(`${conflicting} ô mâu thuẫn cần sửa trong bảng`);
+      if (flaggedVisible) issues.push(`Đã đánh dấu chấm đỏ ${flaggedVisible} ô cần kiểm tra`);
       setStatus(`Đã đọc ${read}/${batch.length} ảnh.${imported.results.length ? ' Đã điền số liệu vào bảng.' : ''}${issues.length ? ' ' + issues.join(' · ') : ''}`, Boolean(issues.length));
       if (imported.results.length) document.dispatchEvent(new Event('bi:scan-complete'));
     } finally {
@@ -2440,19 +2714,34 @@
       const realtimeCats = snapshot.categories
         .filter(row => row.target != null || row.actual != null || row.rate != null)
         .sort((a, b) => rank(b.rate) - rank(a.rate) || rank(b.actual) - rank(a.actual) || String(a.name || '').localeCompare(String(b.name || ''), 'vi'));
+      const achievedRealtimeCats = realtimeCats.filter(row => Number.isFinite(row.rate) && row.rate >= 100).length;
       const blocks = [
         section('Doanh thu realtime', [time ? `Doanh thu tại ${time}` : 'Doanh thu realtime', 'Target ngày', '% HT Target ngày', 'Doanh thu dự kiến', 'DT QĐ khoản vay', 'SSG hôm nay', 'Tỷ trọng trả chậm'],
           [[roundAmount(revenue), roundAmount(target), dayRate,
             forecast, roundAmount(totals.loan), pct(totals.ssg), pct(totals.installment)]], [2, 5, 6]),
-        section('Doanh thu nhân viên trong ngày', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'DT Trả góp QĐ', 'Tỉ trọng trả góp'],
-          people.map((person, index) => [index + 1, person.id, person.name, person.revenue, person.deferred, pct(person.installmentRate)]), [5]),
-        section('Doanh thu ngành hàng realtime', ['STT', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày'],
-          realtimeCats.map((row, index) => [index + 1, row.name, row.target, row.actual, pct(row.rate)]), [4]),
+        Object.assign(
+          section('Doanh thu nhân viên trong ngày', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'DT Trả góp QĐ', 'Tỉ trọng trả góp'],
+            people.map((person, index) => [index + 1, person.id, person.name, person.revenue, person.deferred, pct(person.installmentRate)]), [5]),
+          { realtimePeople: true },
+        ),
+        Object.assign(
+          section('Doanh thu ngành hàng realtime', ['STT', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày'],
+            realtimeCats.map((row, index) => [index + 1, row.name, row.target, row.actual, pct(row.rate)]), [4]),
+          {
+            realtimeCats: true,
+            ...(realtimeCats.length ? {
+              badge: {
+                text: `Đạt ${achievedRealtimeCats}/${realtimeCats.length} NH`,
+                good: achievedRealtimeCats / realtimeCats.length >= 0.5,
+              },
+            } : {}),
+          },
+        ),
       ];
       if (daily.length) blocks.push(section('Ngành hàng từng nhân viên theo ngày',
         ['User', 'Nhân viên', 'Ngành hàng', 'Target ngày', 'Thực hiện', '% HT ngày', '% dự kiến'],
         daily.map(row => [row.id, names.get(row.id), row.name, row.target, row.actual, pct(row.completion), pct(row.projected)]), [5, 6]));
-      return [{ name: titles.realtime, blocks, revenueSummary: 'realtime' }];
+      return [{ name: titles.realtime, blocks, revenueSummary: 'realtime', realtimeTime: time || '' }];
     }
     const v = snapshot.store;
     const goal = snapshot.goals;
@@ -2549,6 +2838,189 @@
   }
 
   const revenueSummaryHeight = 321;
+  const realtimeHeroHeight = 336;
+
+  function drawRealtimeHero(context, left, top, width, blocks) {
+    const [summary] = blocks;
+    const [values] = summary.rows;
+    const [actual, target, rate, forecast, loan, ssg, installment] = values;
+    const hero = 248, height = realtimeHeroHeight;
+    const fmtNum = v => Number.isFinite(v) ? formatInputNumber(roundAmount(v)) : '—';
+    const fmtPct = v => Number.isFinite(v) ? formatInputNumber(Number((v * 100).toFixed(1))) + '%' : '—';
+    const paint = (color, x, y, w, h) => { context.fillStyle = color; context.fillRect(x, y, w, h); };
+    function roundPath(x, y, w, h, radius) {
+      context.beginPath();
+      context.roundRect(x, y, w, h, radius);
+    }
+    function text(value, x, y, size, color, weight = 600, limit) {
+      context.fillStyle = color;
+      context.font = `${weight} ${size}px Segoe UI, sans-serif`;
+      context.textBaseline = 'top';
+      if (limit) context.fillText(value, x, y, limit);
+      else context.fillText(value, x, y);
+      return Math.min(context.measureText(value).width, limit ?? Infinity);
+    }
+
+    context.save();
+    roundPath(left, top, width, height, 18);
+    context.clip();
+    paint('#fff', left, top, width, height);
+
+    // Theme 2: Xanh BI - Vàng gradient hero
+    const shade = context.createLinearGradient(left, top, left + width, top + hero);
+    shade.addColorStop(0, '#08347a');
+    shade.addColorStop(1, '#1558b3');
+    paint(shade, left, top, width, hero);
+    paint('#ffcf36', left, top, 8, hero);
+
+    // Left column: Kicker + giant Doanh thu QĐ + gap pill
+    const col1X = left + 38;
+    const col2X = left + width * 0.44;
+    const col3X = left + width - 278;
+
+    text('DOANH THU QĐ HÔM NAY', col1X, top + 28, 15, '#cfe4ff', 700);
+    const actualStr = fmtNum(actual);
+    const numW = text(actualStr, col1X, top + 58, 72, '#ffffff', 800, col2X - col1X - 135);
+    if (actualStr !== '—') text('triệu đồng', col1X + numW + 12, top + 102, 20, '#cde2ff', 600);
+
+    // Gap / Exceeded pill
+    if (Number.isFinite(actual) && Number.isFinite(target) && target > 0) {
+      const diff = roundAmount(target - actual);
+      const achieved = diff <= 0;
+      const gapText = achieved
+        ? (diff < 0 ? `✓ Đã vượt Target ngày (+${formatInputNumber(Math.abs(diff))} triệu)` : '✓ Đã đạt 100% Target ngày')
+        : `⚡ Còn thiếu ${formatInputNumber(diff)} triệu để chạm Target ngày`;
+      context.save();
+      context.font = '700 15px Segoe UI, sans-serif';
+      const tw = Math.min(context.measureText(gapText).width, col2X - col1X - 54);
+      const pw = tw + 28;
+      const ph = 34;
+      const py = top + 180;
+      roundPath(col1X, py, pw, ph, 17);
+      context.fillStyle = achieved ? 'rgba(74, 222, 128, 0.20)' : 'rgba(255, 211, 105, 0.18)';
+      context.fill();
+      context.strokeStyle = achieved ? 'rgba(74, 222, 128, 0.58)' : 'rgba(255, 211, 105, 0.55)';
+      context.lineWidth = 1.2;
+      context.stroke();
+      context.fillStyle = achieved ? '#9bf7be' : '#ffe28a';
+      context.textBaseline = 'middle';
+      context.fillText(gapText, col1X + 14, py + ph / 2, pw - 28);
+      context.restore();
+    }
+
+    // Middle column: 2 glass cards (Target ngày + Doanh thu dự kiến cuối ngày)
+    paint('rgba(255, 255, 255, 0.18)', col2X - 24, top + 28, 1, hero - 56);
+    const midW = col3X - col2X - 24;
+    const drawGlassCard = (bx, by, bw, bh, label, val, chipText, chipTier) => {
+      context.save();
+      roundPath(bx, by, bw, bh, 12);
+      context.fillStyle = 'rgba(255, 255, 255, 0.10)';
+      context.fill();
+      context.strokeStyle = 'rgba(255, 255, 255, 0.20)';
+      context.lineWidth = 1;
+      context.stroke();
+      text(label, bx + 16, by + 12, 14, '#cde2ff', 600, bw - 32);
+      const vStr = fmtNum(val);
+      const limitW = chipText ? bw - 148 : bw - 82;
+      const vw = text(vStr, bx + 16, by + 36, 33, '#ffffff', 800, limitW);
+      if (vStr !== '—') text('triệu', bx + 16 + vw + 8, by + 51, 15, '#cde2ff', 600);
+      if (chipText) {
+        context.font = '800 14px Segoe UI, sans-serif';
+        const cw = context.measureText(chipText).width + 20;
+        const ch = 26;
+        const cx = bx + bw - cw - 14;
+        const cy = by + 43;
+        roundPath(cx, cy, cw, ch, 13);
+        context.fillStyle = chipTier === 'green' ? 'rgba(74, 222, 128, 0.22)' : chipTier === 'amber' ? 'rgba(251, 191, 36, 0.22)' : 'rgba(251, 113, 133, 0.24)';
+        context.fill();
+        context.strokeStyle = chipTier === 'green' ? 'rgba(74, 222, 128, 0.55)' : chipTier === 'amber' ? 'rgba(251, 191, 36, 0.58)' : 'rgba(251, 113, 133, 0.58)';
+        context.lineWidth = 1;
+        context.stroke();
+        context.fillStyle = chipTier === 'green' ? '#8bf5b7' : chipTier === 'amber' ? '#fde68a' : '#fecdd3';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText(chipText, cx + cw / 2, cy + ch / 2);
+      }
+      context.restore();
+    };
+    const forecastRatio = Number.isFinite(forecast) && Number.isFinite(target) && target > 0 ? forecast / target : null;
+    const forecastChip = Number.isFinite(forecastRatio) ? fmtPct(forecastRatio) : '';
+    const forecastTier = forecastRatio >= 1 ? 'green' : forecastRatio >= 0.8 ? 'amber' : 'red';
+    drawGlassCard(col2X, top + 28, midW, 88, 'Target ngày', target, '', '');
+    drawGlassCard(col2X, top + 132, midW, 88, 'Doanh thu dự kiến cuối ngày', forecast, forecastChip, forecastTier);
+
+    // Right column: Donut chart box for % HT ngày
+    const boxW = 246, boxH = 192, boxY = top + 28;
+    context.save();
+    roundPath(col3X, boxY, boxW, boxH, 16);
+    context.fillStyle = 'rgba(255, 255, 255, 0.10)';
+    context.fill();
+    context.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    context.lineWidth = 1;
+    context.stroke();
+
+    const cx = col3X + boxW / 2;
+    const cy = boxY + 84;
+    const radius = 58;
+    const ringW = 13;
+    context.beginPath();
+    context.arc(cx, cy, radius, 0, Math.PI * 2);
+    context.strokeStyle = 'rgba(255, 255, 255, 0.17)';
+    context.lineWidth = ringW;
+    context.stroke();
+
+    const ringColor = !Number.isFinite(rate) ? '#cfe4ff'
+      : rate >= 1 ? '#4ade80' : rate >= 0.8 ? '#fbbf24' : '#ff8a95';
+    if (Number.isFinite(rate) && rate > 0) {
+      context.beginPath();
+      context.arc(cx, cy, radius, -Math.PI / 2, -Math.PI / 2 + Math.min(1, rate) * Math.PI * 2);
+      context.strokeStyle = ringColor;
+      context.lineWidth = ringW;
+      context.lineCap = 'round';
+      context.stroke();
+    }
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    context.fillStyle = ringColor;
+    context.font = '800 28px Segoe UI, sans-serif';
+    context.fillText(fmtPct(rate), cx, cy - 8, radius * 1.7);
+    context.fillStyle = '#d6e7ff';
+    context.font = '700 11.5px Segoe UI, sans-serif';
+    context.fillText('% HT NGÀY', cx, cy + 18, radius * 1.7);
+    context.fillStyle = '#d0e4ff';
+    context.font = '600 13.5px Segoe UI, sans-serif';
+    const cap = `${fmtNum(actual)} / ${fmtNum(target)} triệu`;
+    context.fillText(cap, cx, boxY + boxH - 18, boxW - 20);
+    context.restore();
+
+    // Bottom 3 sub-metrics strip
+    const subItems = [
+      ['DT QĐ khoản vay', Number.isFinite(loan) ? `${fmtNum(loan)} tr` : '—', '#122849'],
+      ['SSG hôm nay', Number.isFinite(ssg) ? `${ssg > 0 ? '+' : ''}${fmtPct(ssg)}` : '—', !Number.isFinite(ssg) ? '#122849' : ssg > 0 ? '#08783f' : ssg < 0 ? '#bd2130' : '#122849'],
+      ['Tỷ trọng trả chậm', fmtPct(installment), !Number.isFinite(installment) ? '#122849' : installment >= 0.5 ? '#08783f' : '#122849'],
+    ];
+    const subW = width / 3;
+    subItems.forEach(([label, val, color], idx) => {
+      const sx = left + idx * subW;
+      if (idx) paint('#dde7f2', sx, top + hero + 16, 1, height - hero - 32);
+      context.save();
+      context.textBaseline = 'middle';
+      context.fillStyle = '#526985';
+      context.font = '700 15px Segoe UI, sans-serif';
+      context.fillText(label, sx + 28, top + hero + (height - hero) / 2, subW * 0.52);
+      context.textAlign = 'right';
+      context.fillStyle = color;
+      context.font = '800 24px Segoe UI, sans-serif';
+      context.fillText(val, sx + subW - 28, top + hero + (height - hero) / 2, subW * 0.44);
+      context.restore();
+    });
+
+    context.restore();
+    roundPath(left + 0.75, top + 0.75, width - 1.5, height - 1.5, 18);
+    context.strokeStyle = '#c4d5e8';
+    context.lineWidth = 1.5;
+    context.stroke();
+  }
 
   function drawRevenueSummary(context, left, top, width, kind, blocks) {
     const realtime = kind === 'realtime';
@@ -2683,7 +3155,42 @@
         return pieces;
       });
     }
-    if (report.revenueSummary) {
+    if (report.revenueSummary === 'realtime') {
+      write(store, margin, 22, '#0d274d', 24, true, width - 380);
+      const dateStr = displayDate(date);
+      const pillText = report.realtimeTime ? `REALTIME · ${report.realtimeTime}` : 'REALTIME';
+      commands.push(() => {
+        context.save();
+        context.font = '700 17px Segoe UI, sans-serif';
+        context.fillStyle = '#466080';
+        context.textAlign = 'right';
+        context.textBaseline = 'middle';
+        context.fillText(dateStr, width - margin, 36);
+        const dateW = context.measureText(dateStr).width;
+        context.font = '800 14px Segoe UI, sans-serif';
+        const pillTextW = context.measureText(pillText).width;
+        const pw = pillTextW + 38;
+        const ph = 30;
+        const px = width - margin - dateW - 14 - pw;
+        const py = 21;
+        context.beginPath();
+        context.roundRect(px, py, pw, ph, 15);
+        context.fillStyle = '#fdebec';
+        context.fill();
+        context.strokeStyle = '#f4aeb5';
+        context.lineWidth = 1.5;
+        context.stroke();
+        context.beginPath();
+        context.arc(px + 15, py + ph / 2, 4.5, 0, Math.PI * 2);
+        context.fillStyle = '#e11d48';
+        context.fill();
+        context.fillStyle = '#bd2130';
+        context.textAlign = 'left';
+        context.fillText(pillText, px + 26, py + ph / 2);
+        context.restore();
+      });
+      y = 70;
+    } else if (report.revenueSummary) {
       write(store, margin, 25, '#122749', 23, true, width - 200);
       write(displayDate(date), width - 143, 28, '#4b6383', 17, true);
       y = 73;
@@ -2769,8 +3276,279 @@
       });
       y += cardHeight + 16;
     }
+    function drawRealtimeTableCard(block, left, blockWidth) {
+      const cardTop = y;
+      const cardCmds = [];
+      const headerH = 44;
+      const theadH = 38;
+      const isPeople = Boolean(block.realtimePeople);
+      const isCats = Boolean(block.realtimeCats);
+      const widths = isPeople
+        ? [0.6, 1.0, 2.5, 1.85, 1.35, 1.45].map(w => blockWidth * w / 8.75)
+        : isCats
+          ? [0.55, 3.3, 1.25, 1.25, 2.05].map(w => blockWidth * w / 8.4)
+          : blockColumnWidths(block.headers, blockWidth);
+      let cursorX = left;
+      const starts = widths.map(w => { const x = cursorX; cursorX += w; return x; });
+      const maxRev = isPeople ? Math.max(0, ...block.rows.map(r => Number.isFinite(r[3]) ? r[3] : 0)) : 0;
+
+      // Section Header (BI Blue gradient + gold bottom stripe + optional badge on Categories)
+      cardCmds.push(() => {
+        const grad = context.createLinearGradient(left, cardTop, left + blockWidth, cardTop);
+        grad.addColorStop(0, '#083a8d');
+        grad.addColorStop(1, '#1656b0');
+        context.fillStyle = grad;
+        context.fillRect(left, cardTop, blockWidth, headerH - 3);
+        context.fillStyle = '#ffcf36';
+        context.fillRect(left, cardTop + headerH - 3, blockWidth, 3);
+        context.fillStyle = '#ffffff';
+        context.font = '800 18px Segoe UI, sans-serif';
+        context.textBaseline = 'middle';
+        context.fillText(block.title, left + 18, cardTop + (headerH - 3) / 2);
+        if (block.badge?.text) {
+          context.save();
+          context.font = '800 14px Segoe UI, sans-serif';
+          const tw = context.measureText(block.badge.text).width;
+          const pw = tw + 24;
+          const ph = 26;
+          const px = left + blockWidth - pw - 14;
+          const py = cardTop + (headerH - 3 - ph) / 2;
+          context.beginPath();
+          context.roundRect(px, py, pw, ph, 13);
+          context.fillStyle = block.badge.good ? '#e4f7ec' : '#fdebec';
+          context.fill();
+          context.strokeStyle = block.badge.good ? '#8bd4a8' : '#f2a9b1';
+          context.lineWidth = 1.2;
+          context.stroke();
+          context.fillStyle = block.badge.good ? '#08783f' : '#bd2130';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillText(block.badge.text, px + pw / 2, py + ph / 2);
+          context.restore();
+        }
+      });
+      y += headerH;
+
+      // Table Header row
+      const thTop = y;
+      cardCmds.push(() => {
+        context.fillStyle = '#fff2c2';
+        context.fillRect(left, thTop, blockWidth, theadH);
+        context.fillStyle = '#e4d49b';
+        context.fillRect(left, thTop + theadH - 1.5, blockWidth, 1.5);
+        block.headers.forEach((label, col) => {
+          context.save();
+          context.fillStyle = '#132c4c';
+          context.font = '800 14.5px Segoe UI, sans-serif';
+          context.textBaseline = 'middle';
+          const rightAligned = (isPeople && col >= 3) || (isCats && (col === 2 || col === 3));
+          const centerAligned = col === 0;
+          if (centerAligned) {
+            context.textAlign = 'center';
+            context.fillText(label, starts[col] + widths[col] / 2, thTop + theadH / 2, widths[col] - 10);
+          } else if (rightAligned) {
+            context.textAlign = 'right';
+            context.fillText(label, starts[col] + widths[col] - 14, thTop + theadH / 2, widths[col] - 20);
+          } else {
+            context.fillText(label, starts[col] + 14, thTop + theadH / 2, widths[col] - 20);
+          }
+          context.restore();
+        });
+      });
+      y += theadH;
+
+      const dataRows = block.rows.length ? block.rows : [Array.from({ length: block.headers.length }, (_, i) => i === 0 ? '' : i === 1 ? 'Chưa có dữ liệu' : '')];
+      dataRows.forEach((row, rIdx) => {
+        const isLast = rIdx === dataRows.length - 1;
+        const isZeroPeople = isPeople && block.rows.length > 0 && (row[3] === 0 || row[3] == null);
+        const isZeroCat = isCats && block.rows.length > 0 && ((row[3] === 0 && (row[4] === 0 || row[4] == null)) || row[4] === 0);
+        const nameCol = isPeople ? 2 : isCats ? 1 : -1;
+        const nameLines = nameCol >= 0 ? wrap(row[nameCol] || '—', widths[nameCol] - 26, 15.5, rIdx < 3 && isPeople) : [''];
+        const rowH = Math.max(isPeople || isCats ? 48 : 38, 18 + nameLines.length * 21) + (isLast ? 4 : 0);
+        const rowTop = y;
+        const bg = (isZeroPeople || isZeroCat) ? '#fff7f7' : (rIdx % 2 === 1 ? '#f2f7fc' : '#ffffff');
+
+        cardCmds.push(() => {
+          context.fillStyle = bg;
+          context.fillRect(left, rowTop, blockWidth, rowH);
+          if (!isLast) {
+            context.fillStyle = '#e6eef7';
+            context.fillRect(left, rowTop + rowH - 1, blockWidth, 1);
+          }
+          const midY = rowTop + rowH / 2;
+
+          block.headers.forEach((label, col) => {
+            const val = row[col];
+            context.save();
+            if (isPeople && col === 0 && Number.isFinite(val)) {
+              const cx = starts[col] + widths[col] / 2;
+              const style = val === 1 ? { bg: '#ffe066', bd: '#f6c431', fg: '#7a4f00' }
+                : val === 2 ? { bg: '#dde5ee', bd: '#b6c5d6', fg: '#33465d' }
+                : val === 3 ? { bg: '#f6d5b8', bd: '#e0aa7a', fg: '#7c3f14' }
+                : { bg: '#e8eef6', bd: '#d2deec', fg: '#365070' };
+              context.beginPath();
+              context.arc(cx, midY, 13.5, 0, Math.PI * 2);
+              context.fillStyle = style.bg;
+              context.fill();
+              context.strokeStyle = style.bd;
+              context.lineWidth = 1.6;
+              context.stroke();
+              context.fillStyle = style.fg;
+              context.font = '800 13.5px Segoe UI, sans-serif';
+              context.textAlign = 'center';
+              context.textBaseline = 'middle';
+              context.fillText(String(val), cx, midY + 0.5);
+            } else if (isPeople && col === 3) {
+              if (val === 0) {
+                const tag = 'Chưa có số';
+                context.font = '700 12.5px Segoe UI, sans-serif';
+                const tw = context.measureText(tag).width + 18;
+                const th = 24;
+                const tx = starts[col] + widths[col] - 14 - tw;
+                const ty = midY - th / 2;
+                context.beginPath();
+                context.roundRect(tx, ty, tw, th, 7);
+                context.fillStyle = '#fdebec';
+                context.fill();
+                context.strokeStyle = '#f2a9b1';
+                context.lineWidth = 1;
+                context.stroke();
+                context.fillStyle = '#bd2130';
+                context.textAlign = 'center';
+                context.textBaseline = 'middle';
+                context.fillText(tag, tx + tw / 2, midY);
+              } else if (Number.isFinite(val)) {
+                const bx = starts[col] + 14;
+                const bw = widths[col] - 28;
+                context.fillStyle = '#122849';
+                context.font = '800 15.5px Segoe UI, sans-serif';
+                context.textAlign = 'right';
+                context.textBaseline = 'top';
+                context.fillText(formatInputNumber(val), bx + bw, rowTop + 7, bw);
+                const by = rowTop + rowH - 14;
+                context.beginPath();
+                context.roundRect(bx, by, bw, 6, 3);
+                context.fillStyle = '#e3ecf5';
+                context.fill();
+                if (maxRev > 0 && val > 0) {
+                  const fw = Math.max(6, bw * Math.min(1, val / maxRev));
+                  const grad = context.createLinearGradient(bx, by, bx + fw, by);
+                  grad.addColorStop(0, '#1d74d8');
+                  grad.addColorStop(1, '#0ea5a4');
+                  context.beginPath();
+                  context.roundRect(bx, by, fw, 6, 3);
+                  context.fillStyle = grad;
+                  context.fill();
+                }
+              } else {
+                context.fillStyle = '#7a8ea8';
+                context.font = '600 15px Segoe UI, sans-serif';
+                context.textAlign = 'right';
+                context.textBaseline = 'middle';
+                context.fillText('—', starts[col] + widths[col] - 14, midY);
+              }
+            } else if (isPeople && col === 5) {
+              const str = Number.isFinite(val) ? formatInputNumber(Number((val * 100).toFixed(1))) + '%' : '—';
+              context.fillStyle = !Number.isFinite(val) ? '#7a8ea8' : val >= 0.5 ? '#08783f' : val >= 0.3 ? '#1a3b68' : '#bd2130';
+              context.font = `${Number.isFinite(val) ? 800 : 600} 15px Segoe UI, sans-serif`;
+              context.textAlign = 'right';
+              context.textBaseline = 'middle';
+              context.fillText(str, starts[col] + widths[col] - 14, midY, widths[col] - 20);
+            } else if (isCats && col === 4) {
+              const bx = starts[col] + 14;
+              const bw = widths[col] - 28;
+              if (Number.isFinite(val)) {
+                const tierColor = val >= 1 ? '#08783f' : val >= 0.8 ? '#b45309' : '#bd2130';
+                const g0 = val >= 1 ? '#16a34a' : val >= 0.8 ? '#f59e0b' : '#ef4444';
+                const g1 = val >= 1 ? '#08783f' : val >= 0.8 ? '#d97706' : '#bd2130';
+                context.fillStyle = tierColor;
+                context.font = '800 15px Segoe UI, sans-serif';
+                context.textBaseline = 'top';
+                context.fillText(formatInputNumber(Number((val * 100).toFixed(1))) + '%', bx, rowTop + 7, bw - 42);
+                if (val >= 1) {
+                  context.textAlign = 'right';
+                  context.font = '800 13.5px Segoe UI, sans-serif';
+                  context.fillText('Đạt', bx + bw, rowTop + 8);
+                }
+                const by = rowTop + rowH - 14;
+                context.beginPath();
+                context.roundRect(bx, by, bw, 7, 3.5);
+                context.fillStyle = '#dfe8f3';
+                context.fill();
+                if (val > 0) {
+                  const fw = Math.max(7, bw * Math.min(1, val));
+                  const grad = context.createLinearGradient(bx, by, bx + fw, by);
+                  grad.addColorStop(0, g0);
+                  grad.addColorStop(1, g1);
+                  context.beginPath();
+                  context.roundRect(bx, by, fw, 7, 3.5);
+                  context.fillStyle = grad;
+                  context.fill();
+                }
+              } else {
+                context.fillStyle = '#7a8ea8';
+                context.font = '600 15px Segoe UI, sans-serif';
+                context.textBaseline = 'middle';
+                context.fillText('—', bx, midY);
+              }
+            } else if (col === nameCol) {
+              const boldName = (isPeople && rIdx < 3) || (isCats && Number.isFinite(row[4]) && row[4] >= 1);
+              context.fillStyle = (isZeroPeople || isZeroCat) ? '#7a4249' : '#122849';
+              context.font = `${boldName ? 700 : 500} 15.5px Segoe UI, sans-serif`;
+              context.textBaseline = 'top';
+              const textBlockH = nameLines.length * 21;
+              const startY = rowTop + (rowH - textBlockH) / 2;
+              nameLines.forEach((line, li) => context.fillText(line, starts[col] + 14, startY + li * 21, widths[col] - 24));
+            } else {
+              const textVal = Number.isFinite(val)
+                ? (block.percentages.includes(col) ? formatInputNumber(Number((val * 100).toFixed(1))) + '%' : formatInputNumber(val))
+                : (val || '—');
+              const rightAligned = (isPeople && col >= 3) || (isCats && (col === 2 || col === 3));
+              const centerAligned = col === 0;
+              const boldVal = isCats && col === 3 && Number.isFinite(row[4]) && row[4] >= 1;
+              context.fillStyle = (isZeroPeople || isZeroCat) ? '#7a4249' : '#122849';
+              context.font = `${boldVal ? 800 : 500} 15px Segoe UI, sans-serif`;
+              context.textBaseline = 'middle';
+              if (centerAligned) {
+                context.textAlign = 'center';
+                context.fillText(String(textVal), starts[col] + widths[col] / 2, midY, widths[col] - 10);
+              } else if (rightAligned) {
+                context.textAlign = 'right';
+                context.fillText(String(textVal), starts[col] + widths[col] - 14, midY, widths[col] - 20);
+              } else {
+                context.fillText(String(textVal), starts[col] + 14, midY, widths[col] - 20);
+              }
+            }
+            context.restore();
+          });
+        });
+        y += rowH;
+      });
+
+      const cardH = y - cardTop;
+      commands.push(() => {
+        context.save();
+        context.beginPath();
+        context.roundRect(left, cardTop, blockWidth, cardH, 14);
+        context.clip();
+        context.fillStyle = '#ffffff';
+        context.fillRect(left, cardTop, blockWidth, cardH);
+        cardCmds.forEach(fn => fn());
+        context.restore();
+        context.save();
+        context.beginPath();
+        context.roundRect(left + 0.75, cardTop + 0.75, blockWidth - 1.5, cardH - 1.5, 14);
+        context.strokeStyle = '#c9d8ea';
+        context.lineWidth = 1.5;
+        context.stroke();
+        context.restore();
+      });
+      y += 18;
+    }
+
     function drawBlock(block, left, blockWidth) {
       if (['dayGoal', 'weekGoal', 'monthRemain'].includes(block.accent)) return drawGoalCard(block, left, blockWidth);
+      if (block.realtimePeople || block.realtimeCats) return drawRealtimeTableCard(block, left, blockWidth);
       paint('#083a8d', left, y, blockWidth, 31);
       write(block.title, left + 10, y + 4, '#fff', 17, true);
       y += 31;
@@ -3097,6 +3875,11 @@
       });
       y += height;
       drawRows(report.blocks[0], margin, content, matrixWidths);
+    } else if (report.revenueSummary === 'realtime') {
+      const top = y;
+      commands.push(() => drawRealtimeHero(context, margin, top, content, report.blocks));
+      y += realtimeHeroHeight + 20;
+      for (const block of report.blocks.slice(1)) drawBlock(block, margin, content);
     } else if (report.revenueSummary) {
       const top = y;
       commands.push(() => drawRevenueSummary(context, margin, top, content, report.revenueSummary, report.blocks));
