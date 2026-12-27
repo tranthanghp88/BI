@@ -567,6 +567,16 @@ function setActiveShopState(code, name, closeHour) {
   }));
 }
 
+function selectSavedShop(code, info) {
+  if (!shopAccount || !info || $('saveShop').disabled) return;
+  const closeHour = normalizeCloseHour(info.closeHour);
+  reportShopCode.value = code;
+  showShopName(info.name);
+  setActiveShopState(code, info.name, closeHour);
+  writeLastShopCode(shopAccount, code);
+  shopDataPanel.close();
+}
+
 function renderSavedShops() {
   const body = $('savedShopRows');
   body.replaceChildren();
@@ -579,7 +589,19 @@ function renderSavedShops() {
   for (const [code, info] of savedShops) {
     const { name, closeHour } = info;
     const row = body.insertRow();
-    row.insertCell().textContent = code;
+    row.className = code === activeShopCode ? 'saved-shop-row active-shop-row' : 'saved-shop-row';
+    row.title = 'Bấm để chọn siêu thị này';
+    row.addEventListener('click', event => {
+      if (event.target.closest('.shop-actions')) return;
+      selectSavedShop(code, info);
+    });
+    const codeCell = row.insertCell();
+    const pickBtn = document.createElement('button');
+    pickBtn.type = 'button';
+    pickBtn.className = 'link-button shop-pick-code';
+    pickBtn.textContent = code;
+    pickBtn.title = `Chọn siêu thị ${code} - ${name}`;
+    codeCell.append(pickBtn);
     row.insertCell().textContent = name;
     row.insertCell().textContent = formatCloseHourLabel(closeHour);
     const actions = row.insertCell();
@@ -664,7 +686,10 @@ reportShopCode.addEventListener('input', async () => {
 });
 
 function setShopDataBusy(busy) {
-  for (const id of ['shopCode', 'shopName', 'shopCloseHour', 'chooseShop', 'saveShop']) $(id).disabled = busy;
+  for (const id of ['shopCode', 'shopName', 'shopCloseHour', 'saveShop']) {
+    const el = $(id);
+    if (el) el.disabled = busy;
+  }
 }
 
 function syncShopLock() {
@@ -755,28 +780,24 @@ $('shopDataForm').addEventListener('submit', async event => {
   if (!shopAccount || !savedShops || $('saveShop').disabled) return;
   const code = normalizeShopCode(shopCode.value);
   if (!code) { shopCode.focus(); return; }
-  const saving = event.submitter?.value === 'save';
-  const existing = savedShops.get(code);
-  const name = saving ? shopName.value.trim() : existing?.name;
-  const closeHour = saving ? normalizeCloseHour(shopCloseHour.value) : normalizeCloseHour(existing?.closeHour);
+  const name = shopName.value.trim();
+  const closeHour = normalizeCloseHour(shopCloseHour.value);
   if (!name) {
-    shopDataStatus.textContent = saving ? 'Nhập tên siêu thị để lưu.' : 'Chưa có mã này trong danh sách của bạn. Nhập tên rồi bấm Lưu và chọn.';
+    shopDataStatus.textContent = 'Nhập tên siêu thị để lưu.';
     shopName.focus();
     return;
   }
   let renamedFrom = null;
-  if (saving) {
-    const previous = editingShopCode;
-    if (!await updateSavedShops(shops => {
-      if (previous && previous !== code) {
-        if (shops.has(code)) throw new Error('Mã kho này đã được dùng.');
-        shops.delete(previous);
-      }
-      for (const item of shops.values()) delete item.lastUsed;
-      shops.set(code, { name, closeHour, lastUsed: true });
-    })) return;
-    if (previous && previous !== code) renamedFrom = previous;
-  }
+  const previous = editingShopCode;
+  if (!await updateSavedShops(shops => {
+    if (previous && previous !== code) {
+      if (shops.has(code)) throw new Error('Mã kho này đã được dùng.');
+      shops.delete(previous);
+    }
+    for (const item of shops.values()) delete item.lastUsed;
+    shops.set(code, { name, closeHour, lastUsed: true });
+  })) return;
+  if (previous && previous !== code) renamedFrom = previous;
   if (renamedFrom) {
     document.dispatchEvent(new CustomEvent('bi:shop-renamed', { detail: { from: renamedFrom, to: code } }));
   }

@@ -156,7 +156,14 @@ button { cursor: pointer; }
 .shop-code-label, .shop-close-label { white-space: nowrap; }
 #savedShopRows .shop-actions { white-space: nowrap; }
 #savedShopRows .shop-actions button + button { margin-left: 12px; color: #b42337; }
-#shopDataForm button { grid-column: 1 / -1; justify-self: start; }
+#shopDataForm .shop-form-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.saved-shops-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin: 14px 0 8px; }
+.saved-shops-heading h3 { margin: 0; }
+.subtle-hint { font-size: 12px; color: #68778b; }
+#savedShopRows .saved-shop-row { cursor: pointer; transition: background-color 0.12s ease; }
+#savedShopRows .saved-shop-row:hover { background: #eef6ff; }
+#savedShopRows .active-shop-row { background: #eaf7ef; }
+#savedShopRows .shop-pick-code { font-weight: 700; color: #083a8d; text-decoration: underline; text-underline-offset: 2px; }
 .history-heading, .guide-heading { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
 .history-heading h2, .guide-heading h2 { margin: 0; font-size: 18px; }
 #reportImageGuide { width: min(720px, calc(100% - 24px)); }

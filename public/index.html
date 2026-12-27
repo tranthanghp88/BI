@@ -59,11 +59,10 @@
         <label for="shopCode" class="shop-code-label">Mã kho<input id="shopCode" type="text" autocomplete="off" required></label>
         <label>Tên siêu thị<input id="shopName" type="text" maxlength="100"></label>
         <label for="shopCloseHour" class="shop-close-label">Giờ mở cửa ST (8h đến)<select id="shopCloseHour"><option value="21:00">21h</option><option value="21:30">21h30</option><option value="22:00" selected>22h</option></select></label>
-        <button id="chooseShop" class="button secondary" value="choose">Dùng mã này</button>
-        <button id="saveShop" class="button primary" value="save">Lưu và chọn</button>
+        <div class="shop-form-actions"><button id="saveShop" class="button primary" value="save">Lưu và chọn</button></div>
       </form>
       <p id="shopDataStatus" class="status" role="status"></p>
-      <h3>Siêu thị đã lưu</h3>
+      <div class="saved-shops-heading"><h3>Siêu thị đã lưu</h3><span class="subtle-hint">Bấm vào mã kho để chọn nhanh</span></div>
       <div class="table-scroll"><table class="history-table"><thead><tr><th scope="col">Mã kho</th><th scope="col">Tên siêu thị</th><th scope="col">Giờ mở cửa</th><th scope="col">Thao tác</th></tr></thead><tbody id="savedShopRows"></tbody></table></div>
     </dialog>
 
