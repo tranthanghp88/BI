@@ -54,6 +54,17 @@ function parseIsoDate(iso) {
   return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
 }
 
+function prevIsoDate(iso) {
+  const d = parseIsoDate(iso);
+  if (!d) return '';
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+function cumulativeMonthOf(iso) {
+  return prevIsoDate(iso).slice(0, 7);
+}
+
 function shortDateLabel(iso) {
   const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   return m ? `${m[3]}/${m[2]}` : String(iso || '');
@@ -83,7 +94,7 @@ function shortEmployeeLabels(employees) {
     const short = !parts.length
       ? ''
       : (lastCounts.get(last.toLowerCase()) > 1 && parts.length >= 2 ? parts.slice(-2).join(' ') : last);
-    const label = [emp.id, short].filter(Boolean).join(' ');
+    const label = [emp.id, short].filter(Boolean).join('\n');
     return { ...emp, short, label };
   });
 }
@@ -251,26 +262,35 @@ function lookupByPerson(byPerson, empId) {
   return null;
 }
 
-function prevIsoDate(iso) {
-  const d = parseIsoDate(iso);
-  if (!d) return '';
-  d.setUTCDate(d.getUTCDate() - 1);
-  return d.toISOString().slice(0, 10);
-}
-
-function cumulativeMonthOf(iso) {
-  return prevIsoDate(iso).slice(0, 7);
-}
-
-function fallbackMonthFactor(isoDate) {
-  const salesIso = prevIsoDate(isoDate);
-  const m = salesIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+function fallbackMonthFactor(salesIsoDate) {
+  const m = String(salesIsoDate || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return 1;
   const year = Number(m[1]);
   const month = Number(m[2]);
   const salesDay = Number(m[3]);
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   return salesDay > 0 ? daysInMonth / salesDay : 1;
+}
+
+function dailySeriesFromCum(cumValues) {
+  // First entry = baseline cumulative (if mid-month) or day 1 sales (if salesDate ends with -01);
+  // Subsequent entries = incremental daily sales (cum[i] - cum[i - 1]) so SUM across columns = latest cumulative!
+  return cumValues.map((cur, idx) => {
+    if (idx === 0) return cur;
+    if (cur === null) return null;
+    for (let j = idx - 1; j >= 0; j--) {
+      if (cumValues[j] !== null) return round2(cur - cumValues[j]);
+    }
+    return cur;
+  });
+}
+
+function dayColumnLabel(salesDate, idx, { long = false } = {}) {
+  const isBaseline = idx === 0 && !salesDate.endsWith('-01');
+  if (long) {
+    return isBaseline ? `LK đến ${fullDateLabel(salesDate)}` : `Ngày ${fullDateLabel(salesDate)}`;
+  }
+  return isBaseline ? `LK đến\n${shortDateLabel(salesDate)}` : shortDateLabel(salesDate);
 }
 
 async function createDailySummaryWorkbook({
@@ -287,7 +307,8 @@ async function createDailySummaryWorkbook({
   }
   const sortedDays = [...days]
     .filter(d => d && /^\d{4}-\d{2}-\d{2}$/.test(String(d.date || '')))
-    .sort((a, b) => a.date.localeCompare(b.date));
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .map(d => ({ ...d, salesDate: prevIsoDate(d.date) }));
   if (!sortedDays.length) {
     throw new Error('Không tìm thấy ngày chốt số hợp lệ.');
   }
@@ -304,7 +325,7 @@ async function createDailySummaryWorkbook({
 
   const lastActual = numOrNull(lastDay.store?.actual);
   const lastForecast = numOrNull(lastDay.store?.forecast);
-  const fallbackFactor = Number(fallbackMonthFactor(lastDay.date).toFixed(4));
+  const fallbackFactor = Number(fallbackMonthFactor(lastDay.salesDate).toFixed(4));
   const resolvedFactor = (lastActual && lastActual > 0 && lastForecast && lastForecast > 0)
     ? lastForecast / lastActual
     : fallbackFactor;
@@ -318,7 +339,7 @@ async function createDailySummaryWorkbook({
   workbook.calcProperties.fullCalcOnLoad = true;
 
   // =========================================================================
-  // SHEET 1: 1. Tổng hợp ST
+  // SHEET 1: 1. Tổng hợp ST (Ngày hiển thị = Ngày đổ - 1)
   // =========================================================================
   const s1 = workbook.addWorksheet(SHEET1_NAME, {
     views: [{ state: 'frozen', xSplit: 2, ySplit: 4 }],
@@ -375,9 +396,9 @@ async function createDailySummaryWorkbook({
   sortedDays.forEach((d, idx) => {
     const r = dataStart1 + idx;
     const prev = idx > 0 ? sortedDays[idx - 1] : null;
-    const isFirstSalesDayOfMonth = d.date.endsWith('-02');
+    const isFirstSalesDayOfMonth = d.salesDate.endsWith('-01');
     const rowFill = idx % 2 === 0 ? 'FFFFFF' : 'F3F7FC';
-    const dow = vietnameseDow(d.date);
+    const dow = vietnameseDow(d.salesDate);
     const isWeekend = dow === 'T7' || dow === 'CN';
 
     const curAct = numOrNull(d.store?.actual);
@@ -420,11 +441,11 @@ async function createDailySummaryWorkbook({
     const row = s1.getRow(r);
     row.height = 22;
 
-    row.getCell(1).value = parseIsoDate(d.date);
+    row.getCell(1).value = parseIsoDate(d.salesDate);
     row.getCell(1).numFmt = 'dd/mm/yyyy';
     styleCell(row.getCell(1), { fill: rowFill, bold: true, align: 'center' });
 
-    row.getCell(2).value = { formula: `CHOOSE(WEEKDAY(A${r},2),"T2","T3","T4","T5","T6","T7","CN")`, result: dow };
+    row.getCell(2).value = formulaCell(`CHOOSE(WEEKDAY(A${r},2),"T2","T3","T4","T5","T6","T7","CN")`, dow);
     styleCell(row.getCell(2), { fill: rowFill, color: isWeekend ? '083A8D' : '475569', bold: isWeekend, align: 'center' });
 
     row.getCell(3).value = dayTarget;
@@ -444,17 +465,11 @@ async function createDailySummaryWorkbook({
     row.getCell(4).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(4), { fill: rowFill, bold: true, align: 'right' });
 
-    row.getCell(5).value = formulaCell(
-      `IF(OR(D${r}="",C${r}=""),"",D${r}-C${r})`,
-      diffDay,
-    );
+    row.getCell(5).value = formulaCell(`IF(OR(D${r}="",C${r}=""),"",D${r}-C${r})`, diffDay);
     row.getCell(5).numFmt = NUM_FMT_SIGNED_INT;
     styleCell(row.getCell(5), { fill: rowFill, align: 'right' });
 
-    row.getCell(6).value = formulaCell(
-      `IF(AND(C${r}>0,D${r}<>""),D${r}/C${r},"")`,
-      dayPct,
-    );
+    row.getCell(6).value = formulaCell(`IF(AND(C${r}>0,D${r}<>""),D${r}/C${r},"")`, dayPct);
     row.getCell(6).numFmt = '0.0%';
     styleCell(row.getCell(6), { fill: rowFill, bold: true, align: 'right' });
 
@@ -483,10 +498,7 @@ async function createDailySummaryWorkbook({
     row.getCell(10).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(10), { fill: rowFill, align: 'right' });
 
-    row.getCell(11).value = formulaCell(
-      `IF(AND($C$2>0,J${r}<>""),J${r}/$C$2,"")`,
-      fcRate,
-    );
+    row.getCell(11).value = formulaCell(`IF(AND($C$2>0,J${r}<>""),J${r}/$C$2,"")`, fcRate);
     row.getCell(11).numFmt = '0.0%';
     styleCell(row.getCell(11), { fill: rowFill, bold: true, align: 'right' });
 
@@ -574,41 +586,36 @@ async function createDailySummaryWorkbook({
   });
 
   // =========================================================================
-  // SHEET 2: 2. Nhân viên theo ngày (Bảng A Lũy kế + Bảng B Phát sinh ngày)
+  // SHEET 2: 2. Nhân viên theo ngày (1 bảng phát sinh theo ngày + Lũy kế)
+  // STT | User | Họ tên | Target\nCá nhân | <Ngày> | Lũy kế | DT trả chậm | % HT Target | % Trả chậm
   // =========================================================================
   const s2 = workbook.addWorksheet(SHEET2_NAME, {
-    views: [{ state: 'frozen', xSplit: 4, ySplit: 3 }],
+    views: [{ state: 'frozen', xSplit: 4, ySplit: 2 }],
   });
 
   const nDays = sortedDays.length;
   const s2FirstDateCol = 5; // E
   const s2LastDateCol = s2FirstDateCol + nDays - 1;
   const s2LkCol = s2LastDateCol + 1;
-  const s2HtCol = s2LkCol + 1;
-  const s2DefCol = s2HtCol + 1;
-  const s2InstCol = s2DefCol + 1;
-  const s2NhCol = s2InstCol + 1;
-  const s2LastCol = s2NhCol;
+  const s2DefCol = s2LkCol + 1;
+  const s2HtCol = s2DefCol + 1;
+  const s2InstCol = s2HtCol + 1;
+  const s2LastCol = s2InstCol;
 
   s2.mergeCells(1, 1, 1, s2LastCol);
-  s2.getCell(1, 1).value = `THEO DÕI DOANH THU NHÂN VIÊN THEO NGÀY — THÁNG ${monthLabel} · ${shopName}`;
+  s2.getCell(1, 1).value = `DOANH THU NHÂN VIÊN THEO NGÀY — THÁNG ${monthLabel} · ${shopName}`;
   styleCell(s2.getCell(1, 1), { fill: '083A8D', color: 'FFFFFF', size: 14, bold: true, align: 'left', border: false });
   s2.getRow(1).height = 29;
 
-  s2.mergeCells(2, 1, 2, s2LastCol);
-  s2.getCell(2, 1).value = 'BẢNG A · DOANH THU QĐ LŨY KẾ NHÂN VIÊN THEO NGÀY';
-  styleCell(s2.getCell(2, 1), { fill: '1D4E89', color: 'FFFFFF', size: 11, bold: true, align: 'left' });
-  s2.getRow(2).height = 24;
-
-  const s2HeadersA = [
-    'STT', 'User', 'Họ tên', 'Target CN',
-    ...sortedDays.map(d => shortDateLabel(d.date)),
-    'LK mới nhất', '% HT Target', 'DT trả chậm', '% Trả chậm', 'Thi đua NH',
+  const s2Headers = [
+    'STT', 'User', 'Họ tên', 'Target\nCá nhân',
+    ...sortedDays.map((d, i) => dayColumnLabel(d.salesDate, i)),
+    'Lũy kế', 'DT trả chậm', '% HT Target', '% Trả chậm',
   ];
-  s2HeadersA.forEach((label, idx) => {
+  s2Headers.forEach((label, idx) => {
     const col = idx + 1;
-    s2.getCell(3, col).value = label;
-    styleCell(s2.getCell(3, col), {
+    s2.getCell(2, col).value = label;
+    styleCell(s2.getCell(2, col), {
       fill: 'FFDF69',
       color: '172232',
       size: 10,
@@ -617,25 +624,16 @@ async function createDailySummaryWorkbook({
       leftBorderMedium: col === s2FirstDateCol || col === s2LkCol,
     });
   });
-  s2.getRow(3).height = 26;
+  s2.getRow(2).height = 30;
 
   const dayPeopleMaps = sortedDays.map(d => new Map((d.people || []).map(p => [String(p.id || '').trim().toLowerCase(), p])));
-  const latestTrackedSet = new Set(categories.map(c => c.key));
-  const latestAchievedMap = new Map();
-  for (const row of lastDay.detail || []) {
-    if ((row.basis && row.basis !== 'monthly') || !row.id) continue;
-    const catKey = normalizeName(row.name);
-    if (latestTrackedSet.size && !latestTrackedSet.has(catKey)) continue;
-    if (numOrNull(row.projected) === null || row.projected < 100) continue;
-    const empKey = String(row.id).trim().toLowerCase();
-    if (!latestAchievedMap.has(empKey)) latestAchievedMap.set(empKey, new Set());
-    latestAchievedMap.get(empKey).add(catKey);
-  }
-  const trackedCatCount = latestTrackedSet.size || new Set((lastDay.monthlyCategories || []).map(c => normalizeName(c.name))).size;
+  const s2Start = 3;
+  const s2FirstDateL = colLetter(s2FirstDateCol);
+  const s2LastDateL = colLetter(s2LastDateCol);
+  const s2LkL = colLetter(s2LkCol);
 
-  const s2StartA = 4;
   employees.forEach((emp, idx) => {
-    const r = s2StartA + idx;
+    const r = s2Start + idx;
     const fill = idx % 2 === 0 ? 'FFFFFF' : 'F3F7FC';
     const row = s2.getRow(r);
     row.height = 22;
@@ -653,139 +651,61 @@ async function createDailySummaryWorkbook({
     row.getCell(4).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(4), { fill, align: 'right' });
 
-    let latestRev = null;
-    sortedDays.forEach((_, di) => {
+    const cumSeries = sortedDays.map((_, di) => numOrNull(dayPeopleMaps[di].get(emp.key)?.revenue));
+    const dailySeries = dailySeriesFromCum(cumSeries);
+    dailySeries.forEach((val, di) => {
       const col = s2FirstDateCol + di;
-      const p = dayPeopleMaps[di].get(emp.key);
-      const rev = numOrNull(p?.revenue);
-      if (di === nDays - 1) latestRev = rev;
-      row.getCell(col).value = rev;
+      row.getCell(col).value = val;
       row.getCell(col).numFmt = NUM_FMT_INT;
       styleCell(row.getCell(col), { fill, align: 'right', leftBorderMedium: di === 0 });
     });
 
-    const lastDateLetter = colLetter(s2LastDateCol);
-    const lkLetter = colLetter(s2LkCol);
-    row.getCell(s2LkCol).value = formulaCell(`IF(${lastDateLetter}${r}="","",${lastDateLetter}${r})`, latestRev);
+    const hasAnyRev = dailySeries.some(v => v !== null);
+    const latestCum = hasAnyRev ? round2(dailySeries.reduce((sum, v) => sum + (v || 0), 0)) : null;
+    row.getCell(s2LkCol).value = formulaCell(
+      `IF(COUNT(${s2FirstDateL}${r}:${s2LastDateL}${r})=0,"",SUM(${s2FirstDateL}${r}:${s2LastDateL}${r}))`,
+      latestCum,
+    );
     row.getCell(s2LkCol).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(s2LkCol), { fill, bold: true, align: 'right', leftBorderMedium: true });
-
-    const htPct = latestRev !== null && empTarget && empTarget > 0 ? latestRev / empTarget : null;
-    row.getCell(s2HtCol).value = formulaCell(
-      `IF(AND(D${r}>0,${lkLetter}${r}<>""),${lkLetter}${r}/D${r},"")`,
-      htPct,
-    );
-    row.getCell(s2HtCol).numFmt = '0.0%';
-    styleCell(row.getCell(s2HtCol), { fill, bold: true, align: 'right' });
 
     const latestDef = numOrNull(latestPerson?.deferred);
     row.getCell(s2DefCol).value = latestDef;
     row.getCell(s2DefCol).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(s2DefCol), { fill, align: 'right' });
 
+    const htPct = latestCum !== null && empTarget && empTarget > 0 ? latestCum / empTarget : null;
+    row.getCell(s2HtCol).value = formulaCell(
+      `IF(AND(D${r}>0,${s2LkL}${r}<>""),${s2LkL}${r}/D${r},"")`,
+      htPct,
+    );
+    row.getCell(s2HtCol).numFmt = '0.0%';
+    styleCell(row.getCell(s2HtCol), { fill, bold: true, align: 'right' });
+
     const latestInst = numOrNull(latestPerson?.installmentRate) !== null ? latestPerson.installmentRate / 100 : null;
     row.getCell(s2InstCol).value = latestInst;
     row.getCell(s2InstCol).numFmt = '0.0%';
     styleCell(row.getCell(s2InstCol), { fill, align: 'right' });
-
-    const achieved = latestAchievedMap.get(emp.key)?.size ?? 0;
-    const nhText = trackedCatCount > 0 ? `${achieved} / ${trackedCatCount}` : null;
-    const nhRatio = trackedCatCount > 0 ? achieved / trackedCatCount : null;
-    row.getCell(s2NhCol).value = nhText;
-    styleCell(row.getCell(s2NhCol), {
-      fill,
-      color: nhRatio === null ? '182230' : (nhRatio >= 0.5 ? '08783F' : 'BD2130'),
-      bold: nhRatio !== null,
-      align: 'center',
-    });
   });
 
-  const s2EndA = s2StartA + Math.max(0, employees.length - 1);
   if (employees.length) {
+    const s2End = s2Start + employees.length - 1;
     const htL = colLetter(s2HtCol);
-    addPercentCF(s2, `${htL}${s2StartA}:${htL}${s2EndA}`);
-  }
-
-  // Sheet 2 Bảng B: Phát sinh từng ngày (chỉ hiện khi có >= 2 ngày)
-  const s2DailyDates = sortedDays.slice(1);
-  if (s2DailyDates.length && employees.length) {
-    const s2TitleB = s2EndA + 2;
-    const s2ColCountB = Math.max(6, 4 + s2DailyDates.length + 2);
-    s2.mergeCells(s2TitleB, 1, s2TitleB, Math.max(s2LastCol, s2ColCountB));
-    s2.getCell(s2TitleB, 1).value = 'BẢNG B · DOANH THU QĐ PHÁT SINH TỪNG NGÀY';
-    styleCell(s2.getCell(s2TitleB, 1), { fill: '136F4A', color: 'FFFFFF', size: 11, bold: true, align: 'left' });
-    s2.getRow(s2TitleB).height = 24;
-
-    const hdrB = s2TitleB + 1;
-    const sumColB = 5 + s2DailyDates.length;
-    const avgColB = sumColB + 1;
-    const headersB = ['STT', 'User', 'Họ tên', 'Target CN', ...s2DailyDates.map(d => shortDateLabel(d.date)), 'Tổng phát sinh', 'BQ / ngày'];
-    headersB.forEach((label, idx) => {
-      const col = idx + 1;
-      s2.getCell(hdrB, col).value = label;
-      styleCell(s2.getCell(hdrB, col), {
-        fill: 'D4F2E3',
-        color: '0B5D3B',
-        size: 10,
-        bold: true,
-        wrap: true,
-        leftBorderMedium: col === 5 || col === sumColB,
-      });
-    });
-    s2.getRow(hdrB).height = 25;
-
-    const startB = hdrB + 1;
-    const firstDailyLetter = colLetter(5);
-    const lastDailyLetter = colLetter(4 + s2DailyDates.length);
-    employees.forEach((_, idx) => {
-      const rA = s2StartA + idx;
-      const rB = startB + idx;
-      const fill = idx % 2 === 0 ? 'FFFFFF' : 'F3FAF6';
-      const row = s2.getRow(rB);
-      row.height = 22;
-
-      row.getCell(1).value = { formula: `A${rA}`, result: idx + 1 };
-      styleCell(row.getCell(1), { fill, align: 'center' });
-      row.getCell(2).value = { formula: `B${rA}`, result: employees[idx].id };
-      styleCell(row.getCell(2), { fill, align: 'center', bold: true });
-      row.getCell(3).value = { formula: `C${rA}`, result: employees[idx].name };
-      styleCell(row.getCell(3), { fill, align: 'left', bold: true });
-      row.getCell(4).value = { formula: `IF(D${rA}="","",D${rA})` };
-      row.getCell(4).numFmt = NUM_FMT_INT;
-      styleCell(row.getCell(4), { fill, align: 'right' });
-
-      s2DailyDates.forEach((_, di) => {
-        const col = 5 + di;
-        const curA = colLetter(s2FirstDateCol + di + 1);
-        const prevA = colLetter(s2FirstDateCol + di);
-        row.getCell(col).value = {
-          formula: `IF(OR(${curA}${rA}="",${prevA}${rA}=""),"",${curA}${rA}-${prevA}${rA})`,
-        };
-        row.getCell(col).numFmt = NUM_FMT_INT;
-        styleCell(row.getCell(col), { fill, align: 'right', leftBorderMedium: di === 0 });
-      });
-
-      row.getCell(sumColB).value = { formula: `SUM(${firstDailyLetter}${rB}:${lastDailyLetter}${rB})` };
-      row.getCell(sumColB).numFmt = NUM_FMT_INT;
-      styleCell(row.getCell(sumColB), { fill, bold: true, align: 'right', leftBorderMedium: true });
-
-      row.getCell(avgColB).value = { formula: `IFERROR(AVERAGE(${firstDailyLetter}${rB}:${lastDailyLetter}${rB}),"")` };
-      row.getCell(avgColB).numFmt = NUM_FMT_INT;
-      styleCell(row.getCell(avgColB), { fill, align: 'right' });
-    });
+    addPercentCF(s2, `${htL}${s2Start}:${htL}${s2End}`);
   }
 
   s2.getColumn(1).width = 6;
   s2.getColumn(2).width = 11;
   s2.getColumn(3).width = 24;
   s2.getColumn(4).width = 13;
-  for (let c = 5; c <= s2LastCol; c++) s2.getColumn(c).width = c === s2NhCol ? 12 : 12.5;
+  for (let c = 5; c <= s2LastCol; c++) s2.getColumn(c).width = 12.5;
 
   // =========================================================================
-  // SHEET 3: 3. Ngành hàng theo ngày (Bảng A Lũy kế + Bảng B Phát sinh ngày)
+  // SHEET 3: 3. Ngành hàng theo ngày (1 bảng phát sinh theo ngày + Lũy kế)
+  // STT | Ngành hàng | Target\nTháng | <Ngày> | Lũy kế | Còn lại | % HT Target | % Dự kiến
   // =========================================================================
   const s3 = workbook.addWorksheet(SHEET3_NAME, {
-    views: [{ state: 'frozen', xSplit: 3, ySplit: 3 }],
+    views: [{ state: 'frozen', xSplit: 3, ySplit: 2 }],
   });
 
   const s3FirstDateCol = 4; // D
@@ -797,24 +717,19 @@ async function createDailySummaryWorkbook({
   const s3LastCol = s3ProjCol;
 
   s3.mergeCells(1, 1, 1, s3LastCol);
-  s3.getCell(1, 1).value = `THEO DÕI NGÀNH HÀNG SIÊU THỊ THEO NGÀY — THÁNG ${monthLabel} · ${shopName}`;
+  s3.getCell(1, 1).value = `DOANH THU NGÀNH HÀNG SIÊU THỊ THEO NGÀY — THÁNG ${monthLabel} · ${shopName}`;
   styleCell(s3.getCell(1, 1), { fill: '083A8D', color: 'FFFFFF', size: 14, bold: true, align: 'left', border: false });
   s3.getRow(1).height = 29;
 
-  s3.mergeCells(2, 1, 2, s3LastCol);
-  s3.getCell(2, 1).value = 'BẢNG A · LŨY KẾ NGÀNH HÀNG SIÊU THỊ THEO NGÀY';
-  styleCell(s3.getCell(2, 1), { fill: '1D4E89', color: 'FFFFFF', size: 11, bold: true, align: 'left' });
-  s3.getRow(2).height = 24;
-
-  const s3HeadersA = [
-    'STT', 'Ngành hàng', 'Target tháng',
-    ...sortedDays.map(d => shortDateLabel(d.date)),
-    'LK mới nhất', 'Còn lại', '% HT thực tế', '% Dự kiến',
+  const s3Headers = [
+    'STT', 'Ngành hàng', 'Target\nTháng',
+    ...sortedDays.map((d, i) => dayColumnLabel(d.salesDate, i)),
+    'Lũy kế', 'Còn lại', '% HT Target', '% Dự kiến',
   ];
-  s3HeadersA.forEach((label, idx) => {
+  s3Headers.forEach((label, idx) => {
     const col = idx + 1;
-    s3.getCell(3, col).value = label;
-    styleCell(s3.getCell(3, col), {
+    s3.getCell(2, col).value = label;
+    styleCell(s3.getCell(2, col), {
       fill: 'FFDF69',
       color: '172232',
       size: 10,
@@ -823,13 +738,16 @@ async function createDailySummaryWorkbook({
       leftBorderMedium: col === s3FirstDateCol || col === s3LkCol,
     });
   });
-  s3.getRow(3).height = 26;
+  s3.getRow(2).height = 30;
 
   const dayCatMaps = sortedDays.map(d => new Map((d.monthlyCategories || []).map(c => [normalizeName(c.name), c])));
-  const s3StartA = 4;
+  const s3Start = 3;
+  const s3FirstDateL = colLetter(s3FirstDateCol);
+  const s3LastDateL = colLetter(s3LastDateCol);
+  const s3LkL = colLetter(s3LkCol);
 
   categories.forEach((cat, idx) => {
-    const r = s3StartA + idx;
+    const r = s3Start + idx;
     const fill = idx % 2 === 0 ? 'FFFFFF' : 'F3F7FC';
     const row = s3.getRow(r);
     row.height = 22;
@@ -845,122 +763,56 @@ async function createDailySummaryWorkbook({
     row.getCell(3).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(3), { fill, align: 'right' });
 
-    let latestAct = null;
-    sortedDays.forEach((_, di) => {
+    const cumSeries = sortedDays.map((_, di) => numOrNull(dayCatMaps[di].get(cat.key)?.actual));
+    const dailySeries = dailySeriesFromCum(cumSeries);
+    dailySeries.forEach((val, di) => {
       const col = s3FirstDateCol + di;
-      const entry = dayCatMaps[di].get(cat.key);
-      const act = numOrNull(entry?.actual);
-      if (di === nDays - 1) latestAct = act;
-      row.getCell(col).value = act;
+      row.getCell(col).value = val;
       row.getCell(col).numFmt = NUM_FMT_INT;
       styleCell(row.getCell(col), { fill, align: 'right', leftBorderMedium: di === 0 });
     });
 
-    const lastColL = colLetter(s3LastDateCol);
-    const lkL = colLetter(s3LkCol);
-
-    row.getCell(s3LkCol).value = formulaCell(`IF(${lastColL}${r}="","",${lastColL}${r})`, latestAct);
+    const hasAny = dailySeries.some(v => v !== null);
+    const latestCum = hasAny ? round2(dailySeries.reduce((sum, v) => sum + (v || 0), 0)) : null;
+    row.getCell(s3LkCol).value = formulaCell(
+      `IF(COUNT(${s3FirstDateL}${r}:${s3LastDateL}${r})=0,"",SUM(${s3FirstDateL}${r}:${s3LastDateL}${r}))`,
+      latestCum,
+    );
     row.getCell(s3LkCol).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(s3LkCol), { fill, bold: true, align: 'right', leftBorderMedium: true });
 
-    const remVal = catTarget !== null && latestAct !== null
-      ? (catTarget > 0 && latestAct >= catTarget ? 'Đã về số' : round2(catTarget - latestAct))
+    const remVal = catTarget !== null && latestCum !== null
+      ? (catTarget > 0 && latestCum >= catTarget ? 'Đã về số' : round2(catTarget - latestCum))
       : null;
     row.getCell(s3RemCol).value = formulaCell(
-      `IF(OR(C${r}="",${lkL}${r}=""),"",IF(AND(C${r}>0,${lkL}${r}>=C${r}),"Đã về số",C${r}-${lkL}${r}))`,
+      `IF(OR(C${r}="",${s3LkL}${r}=""),"",IF(AND(C${r}>0,${s3LkL}${r}>=C${r}),"Đã về số",C${r}-${s3LkL}${r}))`,
       remVal,
     );
     row.getCell(s3RemCol).numFmt = NUM_FMT_INT;
     styleCell(row.getCell(s3RemCol), { fill, align: 'right' });
 
-    const htPct = latestAct !== null && catTarget && catTarget > 0 ? latestAct / catTarget : null;
+    const htPct = latestCum !== null && catTarget && catTarget > 0 ? latestCum / catTarget : null;
     row.getCell(s3HtCol).value = formulaCell(
-      `IF(AND(C${r}>0,${lkL}${r}<>""),${lkL}${r}/C${r},"")`,
+      `IF(AND(C${r}>0,${s3LkL}${r}<>""),${s3LkL}${r}/C${r},"")`,
       htPct,
     );
     row.getCell(s3HtCol).numFmt = '0.0%';
     styleCell(row.getCell(s3HtCol), { fill, bold: true, align: 'right' });
 
-    const projPct = latestAct !== null && catTarget && catTarget > 0 ? (latestAct * resolvedFactor) / catTarget : null;
+    const projPct = latestCum !== null && catTarget && catTarget > 0 ? (latestCum * resolvedFactor) / catTarget : null;
     row.getCell(s3ProjCol).value = formulaCell(
-      `IF(AND(C${r}>0,${lkL}${r}<>""),(${lkL}${r}*(${factorExpr}))/C${r},"")`,
+      `IF(AND(C${r}>0,${s3LkL}${r}<>""),(${s3LkL}${r}*(${factorExpr}))/C${r},"")`,
       projPct,
     );
     row.getCell(s3ProjCol).numFmt = '0.0%';
     styleCell(row.getCell(s3ProjCol), { fill, bold: true, align: 'right' });
   });
 
-  const s3EndA = s3StartA + Math.max(0, categories.length - 1);
   if (categories.length) {
-    addDoneTextCF(s3, `${colLetter(s3RemCol)}${s3StartA}:${colLetter(s3RemCol)}${s3EndA}`);
-    addPercentCF(s3, `${colLetter(s3HtCol)}${s3StartA}:${colLetter(s3HtCol)}${s3EndA}`);
-    addPercentCF(s3, `${colLetter(s3ProjCol)}${s3StartA}:${colLetter(s3ProjCol)}${s3EndA}`);
-  }
-
-  // Sheet 3 Bảng B: Phát sinh ngành hàng từng ngày (chỉ hiện khi có >= 2 ngày)
-  const s3DailyDates = sortedDays.slice(1);
-  if (s3DailyDates.length && categories.length) {
-    const s3TitleB = s3StartA + categories.length + 1;
-    s3.mergeCells(s3TitleB, 1, s3TitleB, Math.max(s3LastCol, 5 + s3DailyDates.length));
-    s3.getCell(s3TitleB, 1).value = 'BẢNG B · PHÁT SINH NGÀNH HÀNG TỪNG NGÀY';
-    styleCell(s3.getCell(s3TitleB, 1), { fill: '136F4A', color: 'FFFFFF', size: 11, bold: true, align: 'left' });
-    s3.getRow(s3TitleB).height = 24;
-
-    const hdrB = s3TitleB + 1;
-    const sumColB = 4 + s3DailyDates.length;
-    const avgColB = sumColB + 1;
-    const headersB = ['STT', 'Ngành hàng', 'Target tháng', ...s3DailyDates.map(d => shortDateLabel(d.date)), 'Tổng phát sinh', 'BQ / ngày'];
-    headersB.forEach((label, idx) => {
-      const col = idx + 1;
-      s3.getCell(hdrB, col).value = label;
-      styleCell(s3.getCell(hdrB, col), {
-        fill: 'D4F2E3',
-        color: '0B5D3B',
-        size: 10,
-        bold: true,
-        wrap: true,
-        leftBorderMedium: col === 4 || col === sumColB,
-      });
-    });
-    s3.getRow(hdrB).height = 25;
-
-    const startB = hdrB + 1;
-    const firstDL = colLetter(4);
-    const lastDL = colLetter(3 + s3DailyDates.length);
-    categories.forEach((cat, idx) => {
-      const rA = s3StartA + idx;
-      const rB = startB + idx;
-      const fill = idx % 2 === 0 ? 'FFFFFF' : 'F3FAF6';
-      const row = s3.getRow(rB);
-      row.height = 22;
-
-      row.getCell(1).value = { formula: `A${rA}`, result: idx + 1 };
-      styleCell(row.getCell(1), { fill, align: 'center' });
-      row.getCell(2).value = { formula: `B${rA}`, result: cat.name };
-      styleCell(row.getCell(2), { fill, align: 'left', bold: true });
-      row.getCell(3).value = { formula: `IF(C${rA}="","",C${rA})` };
-      row.getCell(3).numFmt = NUM_FMT_INT;
-      styleCell(row.getCell(3), { fill, align: 'right' });
-
-      s3DailyDates.forEach((_, di) => {
-        const col = 4 + di;
-        const curA = colLetter(s3FirstDateCol + di + 1);
-        const prevA = colLetter(s3FirstDateCol + di);
-        row.getCell(col).value = {
-          formula: `IF(OR(${curA}${rA}="",${prevA}${rA}=""),"",${curA}${rA}-${prevA}${rA})`,
-        };
-        row.getCell(col).numFmt = NUM_FMT_INT;
-        styleCell(row.getCell(col), { fill, align: 'right', leftBorderMedium: di === 0 });
-      });
-
-      row.getCell(sumColB).value = { formula: `SUM(${firstDL}${rB}:${lastDL}${rB})` };
-      row.getCell(sumColB).numFmt = NUM_FMT_INT;
-      styleCell(row.getCell(sumColB), { fill, bold: true, align: 'right', leftBorderMedium: true });
-
-      row.getCell(avgColB).value = { formula: `IFERROR(AVERAGE(${firstDL}${rB}:${lastDL}${rB}),"")` };
-      row.getCell(avgColB).numFmt = NUM_FMT_INT;
-      styleCell(row.getCell(avgColB), { fill, align: 'right' });
-    });
+    const s3End = s3Start + categories.length - 1;
+    addDoneTextCF(s3, `${colLetter(s3RemCol)}${s3Start}:${colLetter(s3RemCol)}${s3End}`);
+    addPercentCF(s3, `${colLetter(s3HtCol)}${s3Start}:${colLetter(s3HtCol)}${s3End}`);
+    addPercentCF(s3, `${colLetter(s3ProjCol)}${s3Start}:${colLetter(s3ProjCol)}${s3End}`);
   }
 
   s3.getColumn(1).width = 6;
@@ -969,11 +821,13 @@ async function createDailySummaryWorkbook({
   for (let c = 4; c <= s3LastCol; c++) s3.getColumn(c).width = c === s3RemCol ? 13 : 12;
 
   // =========================================================================
-  // SHEET 4: 4. NH của NV theo ngày
-  // Freeze: STT | Ngành hàng | Target CN (xSplit: 3, ySplit: 4)
+  // SHEET 4: 4. NH của NV theo ngày (1 bảng phát sinh theo ngày)
+  // Freeze: STT | Ngành hàng | Target\nCá nhân (xSplit: 3, ySplit: 3)
+  // Groups: <Ngày> | Lũy kế | Còn lại | % HT Target | % Dự kiến (+ Target từng NV nếu khác nhau)
+  // Sub-header: User dòng trên, Tên dòng dưới ("62051\nPhước")
   // =========================================================================
   const s4 = workbook.addWorksheet(SHEET4_NAME, {
-    views: [{ state: 'frozen', xSplit: 3, ySplit: 4 }],
+    views: [{ state: 'frozen', xSplit: 3, ySplit: 3 }],
   });
 
   const empCount = employees.length;
@@ -1007,7 +861,10 @@ async function createDailySummaryWorkbook({
   const anyCatVaries = empTargetsByCat.some(item => item.varies);
 
   const s4FirstDayCol = 4; // D
-  const s4ProjStartCol = empCount > 0 ? s4FirstDayCol + nDays * empCount : 4;
+  const s4LkStartCol = empCount > 0 ? s4FirstDayCol + nDays * empCount : 4;
+  const s4RemStartCol = empCount > 0 ? s4LkStartCol + empCount : 4;
+  const s4HtStartCol = empCount > 0 ? s4RemStartCol + empCount : 4;
+  const s4ProjStartCol = empCount > 0 ? s4HtStartCol + empCount : 4;
   const s4TargetRefStartCol = empCount > 0 && anyCatVaries ? s4ProjStartCol + empCount : null;
   const s4LastCol = empCount > 0
     ? (s4TargetRefStartCol ? s4TargetRefStartCol + empCount - 1 : s4ProjStartCol + empCount - 1)
@@ -1018,111 +875,73 @@ async function createDailySummaryWorkbook({
   styleCell(s4.getCell(1, 1), { fill: '083A8D', color: 'FFFFFF', size: 14, bold: true, align: 'left', border: false });
   s4.getRow(1).height = 29;
 
-  s4.mergeCells(2, 1, 2, s4LastCol);
-  s4.getCell(2, 1).value = 'BẢNG A · LŨY KẾ NGÀNH HÀNG CỦA NHÂN VIÊN THEO NGÀY';
-  styleCell(s4.getCell(2, 1), { fill: '1D4E89', color: 'FFFFFF', size: 11, bold: true, align: 'left' });
-  s4.getRow(2).height = 24;
-
-  s4.mergeCells('A3:A4');
-  s4.mergeCells('B3:B4');
-  s4.mergeCells('C3:C4');
-  s4.getCell('A3').value = 'STT';
-  s4.getCell('B3').value = 'Ngành hàng';
-  s4.getCell('C3').value = 'Target CN';
-  for (const addr of ['A3', 'B3', 'C3', 'A4', 'B4', 'C4']) {
+  s4.mergeCells('A2:A3');
+  s4.mergeCells('B2:B3');
+  s4.mergeCells('C2:C3');
+  s4.getCell('A2').value = 'STT';
+  s4.getCell('B2').value = 'Ngành hàng';
+  s4.getCell('C2').value = 'Target\nCá nhân';
+  for (const addr of ['A2', 'B2', 'C2', 'A3', 'B3', 'C3']) {
     styleCell(s4.getCell(addr), {
       fill: '083A8D',
       color: 'FFFFFF',
       size: 10.5,
       bold: true,
+      wrap: true,
       rightBorderMedium: addr.startsWith('C'),
     });
   }
-  s4.getRow(3).height = 24;
-  s4.getRow(4).height = 28;
+  s4.getRow(2).height = 25;
+  s4.getRow(3).height = 32;
 
-  if (empCount > 0) {
-    sortedDays.forEach((d, di) => {
-      const startCol = s4FirstDayCol + di * empCount;
-      const endCol = startCol + empCount - 1;
-      if (empCount > 1) s4.mergeCells(3, startCol, 3, endCol);
-      s4.getCell(3, startCol).value = `Ngày ${fullDateLabel(d.date)}`;
-      for (let c = startCol; c <= endCol; c++) {
-        styleCell(s4.getCell(3, c), {
-          fill: di % 2 === 0 ? '1D4E89' : '275D9C',
-          color: 'FFFFFF',
-          size: 10.5,
-          bold: true,
-          leftBorderMedium: c === startCol,
-        });
-      }
-      employees.forEach((emp, ei) => {
-        const col = startCol + ei;
-        s4.getCell(4, col).value = emp.label;
-        styleCell(s4.getCell(4, col), {
-          fill: 'FFDF69',
-          color: '172232',
-          size: 9.5,
-          bold: true,
-          wrap: true,
-          leftBorderMedium: ei === 0,
-        });
-      });
-    });
-
-    if (empCount > 1) s4.mergeCells(3, s4ProjStartCol, 3, s4ProjStartCol + empCount - 1);
-    s4.getCell(3, s4ProjStartCol).value = `% Dự kiến mới nhất (${shortDateLabel(lastDay.date)})`;
-    for (let c = s4ProjStartCol; c < s4ProjStartCol + empCount; c++) {
-      styleCell(s4.getCell(3, c), {
-        fill: '0B6E4F',
+  const writeEmpGroupHeader = (startCol, title, topFill, subFill, subColor = '172232') => {
+    const endCol = startCol + empCount - 1;
+    if (empCount > 1) s4.mergeCells(2, startCol, 2, endCol);
+    s4.getCell(2, startCol).value = title;
+    for (let c = startCol; c <= endCol; c++) {
+      styleCell(s4.getCell(2, c), {
+        fill: topFill,
         color: 'FFFFFF',
         size: 10.5,
         bold: true,
-        leftBorderMedium: c === s4ProjStartCol,
+        leftBorderMedium: c === startCol,
       });
     }
     employees.forEach((emp, ei) => {
-      const col = s4ProjStartCol + ei;
-      s4.getCell(4, col).value = emp.label;
-      styleCell(s4.getCell(4, col), {
-        fill: 'D4F2E3',
-        color: '0B5D3B',
+      const col = startCol + ei;
+      s4.getCell(3, col).value = emp.label;
+      styleCell(s4.getCell(3, col), {
+        fill: subFill,
+        color: subColor,
         size: 9.5,
         bold: true,
         wrap: true,
         leftBorderMedium: ei === 0,
       });
     });
+  };
 
+  if (empCount > 0) {
+    sortedDays.forEach((d, di) => {
+      const startCol = s4FirstDayCol + di * empCount;
+      writeEmpGroupHeader(
+        startCol,
+        dayColumnLabel(d.salesDate, di, { long: true }),
+        di % 2 === 0 ? '1D4E89' : '275D9C',
+        'FFDF69',
+      );
+    });
+    writeEmpGroupHeader(s4LkStartCol, 'Lũy kế', '0F4C75', 'DCE8F8', '083A8D');
+    writeEmpGroupHeader(s4RemStartCol, 'Còn lại', '2E5E4E', 'E5F4EC', '0B5D3B');
+    writeEmpGroupHeader(s4HtStartCol, '% HT Target', '136F4A', 'D4F2E3', '0B5D3B');
+    writeEmpGroupHeader(s4ProjStartCol, '% Dự kiến', '0B6E4F', 'D4F2E3', '0B5D3B');
     if (s4TargetRefStartCol) {
-      if (empCount > 1) s4.mergeCells(3, s4TargetRefStartCol, 3, s4TargetRefStartCol + empCount - 1);
-      s4.getCell(3, s4TargetRefStartCol).value = 'Target CN từng NV';
-      for (let c = s4TargetRefStartCol; c < s4TargetRefStartCol + empCount; c++) {
-        styleCell(s4.getCell(3, c), {
-          fill: '475569',
-          color: 'FFFFFF',
-          size: 10,
-          bold: true,
-          leftBorderMedium: c === s4TargetRefStartCol,
-        });
-      }
-      employees.forEach((emp, ei) => {
-        const col = s4TargetRefStartCol + ei;
-        s4.getCell(4, col).value = emp.label;
-        styleCell(s4.getCell(4, col), {
-          fill: 'E2E8F0',
-          color: '1E293B',
-          size: 9.5,
-          bold: true,
-          wrap: true,
-          leftBorderMedium: ei === 0,
-        });
-      });
+      writeEmpGroupHeader(s4TargetRefStartCol, 'Target Cá nhân từng NV', '475569', 'E2E8F0', '1E293B');
     }
 
-    const s4StartA = 5;
+    const s4Start = 4;
     categories.forEach((cat, ci) => {
-      const r = s4StartA + ci;
+      const r = s4Start + ci;
       const fill = ci % 2 === 0 ? 'FFFFFF' : 'F3F7FC';
       const row = s4.getRow(r);
       row.height = 22;
@@ -1136,31 +955,67 @@ async function createDailySummaryWorkbook({
       row.getCell(3).numFmt = NUM_FMT_INT;
       styleCell(row.getCell(3), { fill, bold: true, align: 'right', rightBorderMedium: true });
 
+      const empDailySeries = employees.map(emp => {
+        const cumSeries = sortedDays.map((_, di) => numOrNull(dayDetailMaps[di].get(`${emp.key}:${cat.key}`)?.actual));
+        return dailySeriesFromCum(cumSeries);
+      });
+
       sortedDays.forEach((_, di) => {
         const startCol = s4FirstDayCol + di * empCount;
-        employees.forEach((emp, ei) => {
+        employees.forEach((_, ei) => {
           const col = startCol + ei;
-          const rec = dayDetailMaps[di].get(`${emp.key}:${cat.key}`);
-          row.getCell(col).value = numOrNull(rec?.actual);
+          row.getCell(col).value = empDailySeries[ei][di];
           row.getCell(col).numFmt = NUM_FMT_INT;
           styleCell(row.getCell(col), { fill, align: 'right', leftBorderMedium: ei === 0 });
         });
       });
 
-      const lastDayStartCol = s4FirstDayCol + (nDays - 1) * empCount;
       employees.forEach((emp, ei) => {
-        const lastCellRef = `${colLetter(lastDayStartCol + ei)}${r}`;
+        const dayRefs = sortedDays.map((_, di) => `${colLetter(s4FirstDayCol + di * empCount + ei)}${r}`);
+        const refArg = dayRefs.join(',');
+        const hasAny = empDailySeries[ei].some(v => v !== null);
+        const latestCum = hasAny ? round2(empDailySeries[ei].reduce((sum, v) => sum + (v || 0), 0)) : null;
+
+        const lkCol = s4LkStartCol + ei;
+        const lkRef = `${colLetter(lkCol)}${r}`;
+        row.getCell(lkCol).value = formulaCell(
+          `IF(COUNT(${refArg})=0,"",SUM(${refArg}))`,
+          latestCum,
+        );
+        row.getCell(lkCol).numFmt = NUM_FMT_INT;
+        styleCell(row.getCell(lkCol), { fill, bold: true, align: 'right', leftBorderMedium: ei === 0 });
+
         const targetRef = s4TargetRefStartCol
           ? `${colLetter(s4TargetRefStartCol + ei)}${r}`
           : `$C${r}`;
         const empTargetVal = catTargets.perEmp[ei];
-        const lastActVal = numOrNull(dayDetailMaps[nDays - 1].get(`${emp.key}:${cat.key}`)?.actual);
-        const projVal = lastActVal !== null && empTargetVal && empTargetVal > 0
-          ? (lastActVal * resolvedFactor) / empTargetVal
+
+        const remCol = s4RemStartCol + ei;
+        const remVal = empTargetVal !== null && latestCum !== null
+          ? (empTargetVal > 0 && latestCum >= empTargetVal ? 'Đã về số' : round2(empTargetVal - latestCum))
           : null;
+        row.getCell(remCol).value = formulaCell(
+          `IF(OR(${targetRef}="",${lkRef}=""),"",IF(AND(${targetRef}>0,${lkRef}>=${targetRef}),"Đã về số",${targetRef}-${lkRef}))`,
+          remVal,
+        );
+        row.getCell(remCol).numFmt = NUM_FMT_INT;
+        styleCell(row.getCell(remCol), { fill, align: 'right', leftBorderMedium: ei === 0 });
+
+        const htCol = s4HtStartCol + ei;
+        const htVal = latestCum !== null && empTargetVal && empTargetVal > 0 ? latestCum / empTargetVal : null;
+        row.getCell(htCol).value = formulaCell(
+          `IF(AND(${targetRef}>0,${lkRef}<>""),${lkRef}/${targetRef},"")`,
+          htVal,
+        );
+        row.getCell(htCol).numFmt = '0.0%';
+        styleCell(row.getCell(htCol), { fill, bold: true, align: 'right', leftBorderMedium: ei === 0 });
+
         const projCol = s4ProjStartCol + ei;
+        const projVal = latestCum !== null && empTargetVal && empTargetVal > 0
+          ? (latestCum * resolvedFactor) / empTargetVal
+          : null;
         row.getCell(projCol).value = formulaCell(
-          `IF(AND(${targetRef}>0,${lastCellRef}<>""),(${lastCellRef}*(${factorExpr}))/${targetRef},"")`,
+          `IF(AND(${targetRef}>0,${lkRef}<>""),(${lkRef}*(${factorExpr}))/${targetRef},"")`,
           projVal,
         );
         row.getCell(projCol).numFmt = '0.0%';
@@ -1175,116 +1030,21 @@ async function createDailySummaryWorkbook({
       });
     });
 
-    const s4EndA = s4StartA + Math.max(0, categories.length - 1);
     if (categories.length) {
-      addPercentCF(
-        s4,
-        `${colLetter(s4ProjStartCol)}${s4StartA}:${colLetter(s4ProjStartCol + empCount - 1)}${s4EndA}`,
-      );
-    }
-
-    // Sheet 4 Bảng B: Phát sinh từng ngày (chỉ hiện khi có >= 2 ngày)
-    const s4DailyDates = sortedDays.slice(1);
-    if (s4DailyDates.length && categories.length) {
-      const s4TitleB = s4StartA + categories.length + 1;
-      const s4LastColB = s4FirstDayCol + s4DailyDates.length * empCount - 1;
-      s4.mergeCells(s4TitleB, 1, s4TitleB, Math.max(s4LastCol, s4LastColB));
-      s4.getCell(s4TitleB, 1).value = 'BẢNG B · PHÁT SINH TỪNG NGÀY CỦA NHÂN VIÊN THEO NGÀNH HÀNG';
-      styleCell(s4.getCell(s4TitleB, 1), { fill: '136F4A', color: 'FFFFFF', size: 11, bold: true, align: 'left' });
-      s4.getRow(s4TitleB).height = 24;
-
-      const hdrTopB = s4TitleB + 1;
-      const hdrSubB = hdrTopB + 1;
-      s4.mergeCells(hdrTopB, 1, hdrSubB, 1);
-      s4.mergeCells(hdrTopB, 2, hdrSubB, 2);
-      s4.mergeCells(hdrTopB, 3, hdrSubB, 3);
-      s4.getCell(hdrTopB, 1).value = 'STT';
-      s4.getCell(hdrTopB, 2).value = 'Ngành hàng';
-      s4.getCell(hdrTopB, 3).value = 'Target CN';
-      for (const r of [hdrTopB, hdrSubB]) {
-        for (let c = 1; c <= 3; c++) {
-          styleCell(s4.getCell(r, c), {
-            fill: '0B6E4F',
-            color: 'FFFFFF',
-            size: 10.5,
-            bold: true,
-            rightBorderMedium: c === 3,
-          });
-        }
-      }
-      s4.getRow(hdrTopB).height = 24;
-      s4.getRow(hdrSubB).height = 28;
-
-      s4DailyDates.forEach((d, di) => {
-        const startCol = s4FirstDayCol + di * empCount;
-        const endCol = startCol + empCount - 1;
-        if (empCount > 1) s4.mergeCells(hdrTopB, startCol, hdrTopB, endCol);
-        s4.getCell(hdrTopB, startCol).value = `Ngày ${fullDateLabel(d.date)}`;
-        for (let c = startCol; c <= endCol; c++) {
-          styleCell(s4.getCell(hdrTopB, c), {
-            fill: di % 2 === 0 ? '136F4A' : '1B855B',
-            color: 'FFFFFF',
-            size: 10.5,
-            bold: true,
-            leftBorderMedium: c === startCol,
-          });
-        }
-        employees.forEach((emp, ei) => {
-          const col = startCol + ei;
-          s4.getCell(hdrSubB, col).value = emp.label;
-          styleCell(s4.getCell(hdrSubB, col), {
-            fill: 'D4F2E3',
-            color: '0B5D3B',
-            size: 9.5,
-            bold: true,
-            wrap: true,
-            leftBorderMedium: ei === 0,
-          });
-        });
-      });
-
-      const startB = hdrSubB + 1;
-      categories.forEach((cat, ci) => {
-        const rA = s4StartA + ci;
-        const rB = startB + ci;
-        const fill = ci % 2 === 0 ? 'FFFFFF' : 'F3FAF6';
-        const row = s4.getRow(rB);
-        row.height = 22;
-
-        row.getCell(1).value = { formula: `A${rA}`, result: ci + 1 };
-        styleCell(row.getCell(1), { fill, align: 'center' });
-        row.getCell(2).value = { formula: `B${rA}`, result: cat.name };
-        styleCell(row.getCell(2), { fill, align: 'left', bold: true });
-        row.getCell(3).value = formulaCell(`IF(C${rA}="","",C${rA})`, empTargetsByCat[ci].displayTargetCN);
-        row.getCell(3).numFmt = NUM_FMT_INT;
-        styleCell(row.getCell(3), { fill, bold: true, align: 'right', rightBorderMedium: true });
-
-        s4DailyDates.forEach((_, di) => {
-          const startColB = s4FirstDayCol + di * empCount;
-          const curStartA = s4FirstDayCol + (di + 1) * empCount;
-          const prevStartA = s4FirstDayCol + di * empCount;
-          employees.forEach((_, ei) => {
-            const col = startColB + ei;
-            const curRef = `${colLetter(curStartA + ei)}${rA}`;
-            const prevRef = `${colLetter(prevStartA + ei)}${rA}`;
-            row.getCell(col).value = {
-              formula: `IF(OR(${curRef}="",${prevRef}=""),"",${curRef}-${prevRef})`,
-            };
-            row.getCell(col).numFmt = NUM_FMT_INT;
-            styleCell(row.getCell(col), { fill, align: 'right', leftBorderMedium: ei === 0 });
-          });
-        });
-      });
+      const s4End = s4Start + categories.length - 1;
+      addDoneTextCF(s4, `${colLetter(s4RemStartCol)}${s4Start}:${colLetter(s4RemStartCol + empCount - 1)}${s4End}`);
+      addPercentCF(s4, `${colLetter(s4HtStartCol)}${s4Start}:${colLetter(s4HtStartCol + empCount - 1)}${s4End}`);
+      addPercentCF(s4, `${colLetter(s4ProjStartCol)}${s4Start}:${colLetter(s4ProjStartCol + empCount - 1)}${s4End}`);
     }
   } else {
-    s4.getCell(3, 4).value = 'Chưa có dữ liệu nhân viên';
-    styleCell(s4.getCell(3, 4), { fill: 'F8FAFC', color: '64748B', italic: true });
+    s4.getCell(2, 4).value = 'Chưa có dữ liệu nhân viên';
+    styleCell(s4.getCell(2, 4), { fill: 'F8FAFC', color: '64748B', italic: true });
   }
 
   s4.getColumn(1).width = 6;
   s4.getColumn(2).width = 34;
-  s4.getColumn(3).width = 12;
-  for (let c = 4; c <= s4LastCol; c++) s4.getColumn(c).width = 12.5;
+  s4.getColumn(3).width = 13;
+  for (let c = 4; c <= s4LastCol; c++) s4.getColumn(c).width = 12;
 
   return workbook.xlsx.writeBuffer();
 }

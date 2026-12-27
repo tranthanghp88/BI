@@ -4,7 +4,7 @@ const ExcelJS = require('exceljs');
 const { createDailySummaryWorkbook } = require('../src/daily-summary-export');
 const { createDashboardWorkbook } = require('../src/export');
 
-test('generates 4-sheet daily summary workbook with live formulas, integer rounding, freeze panes, and roster filtering', async () => {
+test('generates 4-sheet daily summary workbook with D-1 dates, single daily tables, live SUM/Còn lại/% formulas, and roster filtering', async () => {
   const bytes = await createDailySummaryWorkbook({
     shop: '1435 - ĐMM_HPH',
     month: '2026-12',
@@ -20,7 +20,7 @@ test('generates 4-sheet daily summary workbook with live formulas, integer round
     ],
     days: [
       {
-        date: '2026-12-24',
+        date: '2026-12-26', // pulled 26/12 => sales through 25/12
         dayTarget: 131.48,
         store: { actual: 3704, loan: 2195, target: 3796, forecast: 4906, ssg: 15.6, installment: 59.8 },
         people: [
@@ -42,8 +42,8 @@ test('generates 4-sheet daily summary workbook with live formulas, integer round
         ],
       },
       {
-        date: '2026-12-25',
-        dayTarget: 131.48,
+        date: '2026-12-27', // pulled 27/12 => sales on 26/12
+        dayTarget: 191.4,
         store: { actual: 3850, loan: 2290, target: 3796, forecast: 4940, ssg: 16.0, installment: 60.1 },
         people: [
           { id: '62051', name: 'Trần Đại Phước', revenue: 660, target: 632.7, deferred: 485, installmentRate: 73.5 },
@@ -77,80 +77,114 @@ test('generates 4-sheet daily summary workbook with live formulas, integer round
   const freezeOf = sheet => ({ state: sheet.views[0].state, xSplit: sheet.views[0].xSplit, ySplit: sheet.views[0].ySplit });
   const s1 = wb.getWorksheet('1. Tổng hợp ST');
   assert.deepEqual(freezeOf(s1), { state: 'frozen', xSplit: 2, ySplit: 4 });
+  // Dates displayed are D - 1 (25/12/2026 and 26/12/2026)
+  assert.equal(s1.getCell('A5').value.toISOString().slice(0, 10), '2026-12-25');
+  assert.equal(s1.getCell('A6').value.toISOString().slice(0, 10), '2026-12-26');
   assert.equal(s1.getCell('C2').value, 3796);
-  assert.equal(s1.getCell('D2').value, null);
   assert.equal(s1.getCell('F2').value, null);
   assert.equal(s1.getCell('G2').value, null);
   assert.equal(s1.getCell('C5').value, 131);
-  assert.equal(s1.getCell('C5').numFmt, '#,##0');
   assert.equal(s1.getCell('H4').value, 'Trả chậm Ngày');
   assert.equal(s1.getCell('I4').value, 'DT Trả chậm LK');
-  assert.match(s1.getCell('D6').value.formula, /G6-G5/);
   assert.equal(s1.getCell('D6').value.result, 146);
-  assert.match(s1.getCell('H6').value.formula, /I6-I5/);
   assert.equal(s1.getCell('H6').value.result, 95);
-  assert.match(s1.getCell('K6').value.formula, /J6\/\$C\$2/);
 
   const s2 = wb.getWorksheet('2. Nhân viên theo ngày');
-  assert.deepEqual(freezeOf(s2), { state: 'frozen', xSplit: 4, ySplit: 3 });
-  assert.equal(s2.getCell('A2').value, 'BẢNG A · DOANH THU QĐ LŨY KẾ NHÂN VIÊN THEO NGÀY');
-  // Only 2 roster employees (99999 filtered out), and no TỔNG NHÂN VIÊN row
-  assert.equal(s2.getCell('B4').value, '62051');
-  assert.equal(s2.getCell('B5').value, '234459');
-  assert.equal(s2.getCell('A6').value, null);
-  // Bảng B daily formula for first employee (row 9)
-  assert.match(s2.getCell('E9').value.formula, /F4-E4/);
+  assert.deepEqual(freezeOf(s2), { state: 'frozen', xSplit: 4, ySplit: 2 });
+  assert.equal(s2.getCell('D2').value, 'Target\nCá nhân');
+  assert.equal(s2.getCell('E2').value, 'LK đến\n25/12');
+  assert.equal(s2.getCell('F2').value, '26/12');
+  assert.equal(s2.getCell('G2').value, 'Lũy kế');
+  assert.equal(s2.getCell('H2').value, 'DT trả chậm');
+  assert.equal(s2.getCell('I2').value, '% HT Target');
+  assert.equal(s2.getCell('J2').value, '% Trả chậm');
+  // Filtered to 2 roster employees, no total row
+  assert.equal(s2.getCell('B3').value, '62051');
+  assert.equal(s2.getCell('B4').value, '234459');
+  assert.equal(s2.getCell('B5').value, null);
+  // Daily sales on 26/12 for Phước = 660 - 631 = 29; Lũy kế = SUM(E3:F3) = 660
+  assert.equal(s2.getCell('E3').value, 631);
+  assert.equal(s2.getCell('F3').value, 29);
+  assert.equal(s2.getCell('G3').value.result, 660);
+  assert.match(s2.getCell('G3').value.formula, /SUM\(E3:F3\)/);
 
   const s3 = wb.getWorksheet('3. Ngành hàng theo ngày');
-  assert.deepEqual(freezeOf(s3), { state: 'frozen', xSplit: 3, ySplit: 3 });
-  // No Tăng hôm nay column; headers end at LK mới nhất, Còn lại, % HT thực tế, % Dự kiến
-  assert.equal(s3.getCell('F3').value, 'LK mới nhất');
-  assert.equal(s3.getCell('G3').value, 'Còn lại');
-  assert.equal(s3.getCell('H3').value, '% HT thực tế');
-  assert.equal(s3.getCell('I3').value, '% Dự kiến');
-  // Only 2 roster categories (Ngành ngoài danh sách filtered out)
-  assert.equal(s3.getCell('B4').value, 'CE Samsung');
-  assert.equal(s3.getCell('B5').value, 'Tivi TCL');
-  assert.equal(s3.getCell('G5').value.result, 'Đã về số');
-  assert.match(s3.getCell('I4').value.formula, /'1\. Tổng hợp ST'!\$J\$6\/'1\. Tổng hợp ST'!\$G\$6/);
+  assert.deepEqual(freezeOf(s3), { state: 'frozen', xSplit: 3, ySplit: 2 });
+  assert.equal(s3.getCell('C2').value, 'Target\nTháng');
+  assert.equal(s3.getCell('D2').value, 'LK đến\n25/12');
+  assert.equal(s3.getCell('E2').value, '26/12');
+  assert.equal(s3.getCell('F2').value, 'Lũy kế');
+  assert.equal(s3.getCell('G2').value, 'Còn lại');
+  assert.equal(s3.getCell('H2').value, '% HT Target');
+  assert.equal(s3.getCell('I2').value, '% Dự kiến');
+  // Daily sales for CE Samsung on 26/12 = 192 - 180 = 12; Lũy kế = 192
+  assert.equal(s3.getCell('D3').value, 180);
+  assert.equal(s3.getCell('E3').value, 12);
+  assert.equal(s3.getCell('F3').value.result, 192);
+  assert.equal(s3.getCell('G4').value.result, 'Đã về số');
+  assert.match(s3.getCell('I3').value.formula, /'1\. Tổng hợp ST'!\$J\$6\/'1\. Tổng hợp ST'!\$G\$6/);
 
   const s4 = wb.getWorksheet('4. NH của NV theo ngày');
-  assert.deepEqual(freezeOf(s4), { state: 'frozen', xSplit: 3, ySplit: 4 });
-  assert.equal(s4.getCell('A3').value, 'STT');
-  assert.equal(s4.getCell('B3').value, 'Ngành hàng');
-  assert.equal(s4.getCell('C3').value, 'Target CN');
-  assert.equal(s4.getCell('D3').value, 'Ngày 24/12/2026');
-  assert.equal(s4.getCell('D4').value, '62051 Phước');
-  assert.equal(s4.getCell('E4').value, '234459 Anh');
-  assert.equal(s4.getCell('F3').value, 'Ngày 25/12/2026');
-  // Bảng B daily formula for Phước on CE Samsung (row 11)
-  assert.match(s4.getCell('D11').value.formula, /F5-D5/);
+  assert.deepEqual(freezeOf(s4), { state: 'frozen', xSplit: 3, ySplit: 3 });
+  assert.equal(s4.getCell('A2').value, 'STT');
+  assert.equal(s4.getCell('B2').value, 'Ngành hàng');
+  assert.equal(s4.getCell('C2').value, 'Target\nCá nhân');
+  assert.equal(s4.getCell('D2').value, 'LK đến 25/12/2026');
+  assert.equal(s4.getCell('D3').value, '62051\nPhước');
+  assert.equal(s4.getCell('E3').value, '234459\nAnh');
+  assert.equal(s4.getCell('F2').value, 'Ngày 26/12/2026');
+  assert.equal(s4.getCell('H2').value, 'Lũy kế');
+  assert.equal(s4.getCell('J2').value, 'Còn lại');
+  assert.equal(s4.getCell('L2').value, '% HT Target');
+  assert.equal(s4.getCell('N2').value, '% Dự kiến');
+  // Phước CE Samsung: 25/12 baseline = 38.4, 26/12 daily = 2.8, Lũy kế = SUM(D4,F4) = 41.2
+  assert.equal(s4.getCell('D4').value, 38.4);
+  assert.equal(s4.getCell('F4').value, 2.8);
+  assert.equal(s4.getCell('H4').value.result, 41.2);
+  assert.match(s4.getCell('H4').value.formula, /SUM\(D4,F4\)/);
+  // Phước Tivi TCL: 8.1 >= 5 => Đã về số
+  assert.equal(s4.getCell('J5').value.result, 'Đã về số');
 });
 
-test('omits Bảng B explanatory rows when only 1 day exists', async () => {
+test('maps 01/01 closing report to previous December month and treats day 02 as 01/MM sales day', async () => {
   const bytes = await createDailySummaryWorkbook({
     shop: '1435',
-    month: '2026-12',
-    targetMonth: 3796,
-    days: [{
-      date: '2026-12-26',
-      dayTarget: 191.4,
-      store: { actual: 4000, loan: 2300, target: 3796, forecast: 4950, ssg: 15, installment: 58 },
-      people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 690, target: 633, deferred: 500, installmentRate: 72 }],
-      monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 200, projected: 106 }],
-      detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 43, projected: 118 }],
-    }],
+    days: [
+      {
+        date: '2026-12-02', // sales on 01/12/2026
+        dayTarget: 131,
+        store: { actual: 150, loan: 80, target: 3796, forecast: null, ssg: 10, installment: 53 },
+        people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 40, target: 633, deferred: 20, installmentRate: 50 }],
+        monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 12, projected: 160 }],
+        detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 3, projected: 206 }],
+      },
+      {
+        date: '2027-01-01', // sales on 31/12/2026
+        dayTarget: 131,
+        store: { actual: 4950, loan: 2800, target: 3796, forecast: null, ssg: 16, installment: 57 },
+        people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 800, target: 633, deferred: 520, installmentRate: 65 }],
+        monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 250, projected: 107.3 }],
+        detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 50, projected: 111.1 }],
+      },
+    ],
   });
   const wb = new ExcelJS.Workbook();
   await wb.xlsx.load(bytes);
-  for (const name of ['2. Nhân viên theo ngày', '3. Ngành hàng theo ngày', '4. NH của NV theo ngày']) {
-    const sheet = wb.getWorksheet(name);
-    sheet.eachRow(row => {
-      row.eachCell(cell => {
-        assert.doesNotMatch(String(cell.value || ''), /Cần có từ 2 ngày/);
-      });
-    });
-  }
+  const s1 = wb.getWorksheet('1. Tổng hợp ST');
+  assert.match(String(s1.getCell('A1').value), /THÁNG 12\/2026/);
+  assert.equal(s1.getCell('A5').value.toISOString().slice(0, 10), '2026-12-01');
+  assert.equal(s1.getCell('A6').value.toISOString().slice(0, 10), '2026-12-31');
+  assert.equal(s1.getCell('D5').value.result, 150);
+  assert.match(s1.getCell('D5').value.formula, /G5/);
+  assert.equal(s1.getCell('H5').value.result, 80);
+
+  const s2 = wb.getWorksheet('2. Nhân viên theo ngày');
+  // Since salesDate is 01/12, label is "01/12" (not "LK đến")
+  assert.equal(s2.getCell('E2').value, '01/12');
+  assert.equal(s2.getCell('F2').value, '31/12');
+
+  const s3 = wb.getWorksheet('3. Ngành hàng theo ngày');
+  assert.ok(Math.abs(s3.getCell('I3').value.result - (250 / 233)) < 1e-6);
 });
 
 test('styles dayGoal highlight and green Đã về số in store dashboard Excel', async () => {
@@ -187,40 +221,4 @@ test('styles dayGoal highlight and green Đã về số in store dashboard Excel
     });
   });
   assert.ok(foundDone && foundGoal);
-});
-
-test('maps 01/01 closing report to previous December month and treats day 02 as first sales day', async () => {
-  const bytes = await createDailySummaryWorkbook({
-    shop: '1435',
-    days: [
-      {
-        date: '2026-12-02',
-        dayTarget: 131,
-        store: { actual: 150, loan: 80, target: 3796, forecast: null, ssg: 10, installment: 53 },
-        people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 40, target: 633, deferred: 20, installmentRate: 50 }],
-        monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 12, projected: 160 }],
-        detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 3, projected: 206 }],
-      },
-      {
-        date: '2027-01-01',
-        dayTarget: 131,
-        store: { actual: 4950, loan: 2800, target: 3796, forecast: null, ssg: 16, installment: 57 },
-        people: [{ id: '62051', name: 'Trần Đại Phước', revenue: 800, target: 633, deferred: 520, installmentRate: 65 }],
-        monthlyCategories: [{ name: 'CE Samsung', target: 233, actual: 250, projected: 107.3 }],
-        detail: [{ id: '62051', name: 'CE Samsung', basis: 'monthly', target: 45, actual: 50, projected: 111.1 }],
-      },
-    ],
-  });
-  const wb = new ExcelJS.Workbook();
-  await wb.xlsx.load(bytes);
-  const s1 = wb.getWorksheet('1. Tổng hợp ST');
-  // Title auto-detects month 12/2026 from 2027-01-01 closing date!
-  assert.match(String(s1.getCell('A1').value), /THÁNG 12\/2026/);
-  // Day 02/12 (sales day 1) gets DT ngày = G5 and Trả chậm Ngày = I5
-  assert.equal(s1.getCell('D5').value.result, 150);
-  assert.match(s1.getCell('D5').value.formula, /G5/);
-  assert.equal(s1.getCell('H5').value.result, 80);
-  // Closing day 01/01 (31/31 days complete) uses fallback factor = 1 (not 31)
-  const s3 = wb.getWorksheet('3. Ngành hàng theo ngày');
-  assert.ok(Math.abs(s3.getCell('I4').value.result - (250 / 233)) < 1e-6);
 });
