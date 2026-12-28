@@ -932,7 +932,22 @@ try {
     setStatus('Đã mở lại dữ liệu lần quét trước trên trình duyệt này.');
   }
 } catch { /* Ignore invalid browser storage. */ }
-if (!data) $('reportDateInput').value = displayDate(todayLocalIso());
+let autoReportDateIso = todayLocalIso();
+if (!data) $('reportDateInput').value = displayDate(autoReportDateIso);
+function syncReportDateOnNewDay() {
+  const nowIso = todayLocalIso();
+  if (nowIso === autoReportDateIso) return;
+  const input = $('reportDateInput');
+  if (input && (!input.value.trim() || parseReportDate(input.value) === autoReportDateIso)) {
+    input.value = displayDate(nowIso);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  autoReportDateIso = nowIso;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') syncReportDateOnNewDay();
+});
+window.addEventListener('focus', syncReportDateOnNewDay);
 
 globalThis.BIReportSession = {
   dashboardData() {

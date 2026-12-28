@@ -2232,7 +2232,12 @@
       };
       const blob = await createDailySummaryExcel(payload);
       downloadBlob(blob, `Tong-hop-ngay_${finalShop}_${ym.slice(5, 7)}-${ym.slice(0, 4)}.xlsx`);
-      return days.length;
+      const salesDates = days.map(d => {
+        const s = prevIsoDate(d.date);
+        const parts = s.split('-');
+        return parts.length === 3 ? `${parts[2]}/${parts[1]}` : s;
+      });
+      return { count: days.length, salesDates };
     },
     closeCloudReport() {
       if (cloudOverview) window.location.reload();
@@ -2892,8 +2897,10 @@
       const d = new Date(dateIso + 'T00:00:00Z');
       d.setUTCDate(d.getUTCDate() - 1);
       const ym = d.toISOString().slice(0, 7);
-      const count = await BIReportSession.exportMonthlySummary(ym);
-      output.textContent = `Đã tạo file Excel tổng hợp tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)} (${count} ngày dữ liệu).`;
+      const info = await BIReportSession.exportMonthlySummary(ym);
+      const count = typeof info === 'number' ? info : info.count;
+      const dates = typeof info === 'object' && info?.salesDates?.length ? `: ${info.salesDates.join(', ')}` : '';
+      output.textContent = `Đã tạo file Excel tổng hợp tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)} (${count} ngày bán${dates}).`;
     } catch (error) {
       output.textContent = error.message || 'Không tạo được file Excel tổng hợp tháng.';
     } finally {

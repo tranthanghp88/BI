@@ -13,6 +13,15 @@
   let prefsTableMissing = false;
   let lastSilentSaveSig = '';
   const normalizeShopKey = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
+  const stripShopCodePrefix = key => key.replace(/^[a-z0-9_-]{2,12}\s*[-–—|:]\s*/i, '').trim();
+  const isUnnamedShop = key => !key || key === 'chua dat ten' || key === 'sieu thi';
+  const sameShopKey = (a, b) => {
+    if (!a || !b) return false;
+    if (a === b) return true;
+    const sa = stripShopCodePrefix(a);
+    const sb = stripShopCodePrefix(b);
+    return Boolean(sa && sb && sa === sb);
+  };
   const isRealtimeRow = row => row?.period === 'Realtime' || row?.snapshot?.overview?.chosen === 'realtime';
   const hasCumulativeData = row => {
     const ov = row?.snapshot?.overview;
@@ -240,7 +249,9 @@
       if (reset) list.replaceChildren();
       for (const report of data.slice(0, pageSize)) {
         const row = list.insertRow();
-        row.insertCell().append(historyAction(report.id, BIReportSession.filename(report)));
+        const rDate = String(report.report_date || '').slice(0, 10).split('-').reverse().join('/');
+        const label = rDate ? `[${rDate}] ${BIReportSession.filename(report)}` : BIReportSession.filename(report);
+        row.insertCell().append(historyAction(report.id, label));
         row.insertCell().textContent = date.format(new Date(report.created_at));
         row.insertCell().textContent = date.format(new Date(report.expires_at));
         row.insertCell().append(historyAction(report.id, 'Tải Excel', true));
@@ -318,6 +329,7 @@
     if (!client || !user || !snapshot) return false;
     const owner = user.id;
     try {
+      await client.auth.getSession();
       const encoded = JSON.stringify(snapshot);
       if (new TextEncoder().encode(encoded).length > 950_000) return false;
       const sig = `${owner}:${encoded}`;
@@ -325,12 +337,16 @@
       const { shop, period, reportDate } = snapshot.data?.metadata || {};
       if (!shop || !reportDate) return false;
       const { error } = await client.from(table).insert({ shop, period: period || 'Lũy kế siêu thị', report_date: reportDate, snapshot });
-      if (error || owner !== user?.id) return false;
+      if (error || owner !== user?.id) {
+        if (owner === user?.id) status('Chưa tự động đồng bộ được lên máy chủ — hãy bấm Lưu báo cáo.', true, 'saveHistoryStatus');
+        return false;
+      }
       lastSilentSaveSig = sig;
       if (get('historyBtn')?.getAttribute('aria-expanded') === 'true') await listReports(true);
       if (owner === user?.id) status('Đã lưu báo cáo lên máy chủ (60 ngày).', false, 'saveHistoryStatus');
       return true;
     } catch {
+      if (owner === user?.id) status('Chưa tự động đồng bộ được lên máy chủ — kiểm tra mạng rồi bấm Lưu báo cáo.', true, 'saveHistoryStatus');
       return false;
     }
   }
@@ -377,23 +393,36 @@
     if (error) throw new Error('Không đọc được lịch sử tháng từ máy chủ.');
     const candidates = (data || []).filter(row => (isExplicitStoreRow(row) || isCumulativeFallbackRow(row)) && hasCumulativeData(row));
     const wantShop = normalizeShopKey(shopName);
-    let matched = wantShop ? candidates.filter(row => normalizeShopKey(row.shop) === wantShop) : candidates;
+    const namedShopKeys = new Set(candidates.map(row => stripShopCodePrefix(normalizeShopKey(row.shop)) || normalizeShopKey(row.shop)).filter(k => !isUnnamedShop(k)));
+    let matched = wantShop
+      ? candidates.filter(row => sameShopKey(normalizeShopKey(row.shop), wantShop))
+      : candidates;
     if (!matched.length && wantShop && candidates.length) {
       const latestShopKey = normalizeShopKey(candidates[0].shop);
-      matched = candidates.filter(row => normalizeShopKey(row.shop) === latestShopKey);
+      matched = candidates.filter(row => sameShopKey(normalizeShopKey(row.shop), latestShopKey));
     }
-    // Prefer latest explicit "Lũy kế siêu thị" row per report_date; fall back to latest cumulative row (e.g. saved while on "Nhân viên" tab).
+    // If the account only has 1 real store in this month, also pick up any "Chưa đặt tên" rows saved before shop finished loading (e.g. mobile quick scan).
+    const unnamedFallback = namedShopKeys.size <= 1
+      ? candidates.filter(row => isUnnamedShop(normalizeShopKey(row.shop)))
+      : [];
+    // Prefer latest explicit "Lũy kế siêu thị" row with store/category data per report_date; fall back to latest cumulative row (e.g. saved while on "Nhân viên" tab).
     const byDate = new Map();
-    for (const row of matched) {
-      if (!isExplicitStoreRow(row)) continue;
-      const key = String(row.report_date || '').slice(0, 10);
-      if (!key || byDate.has(key)) continue;
-      byDate.set(key, row);
-    }
-    for (const row of matched) {
-      const key = String(row.report_date || '').slice(0, 10);
-      if (!key || byDate.has(key)) continue;
-      byDate.set(key, row);
+    const hasRichStore = row => Number.isFinite(row?.snapshot?.overview?.store?.actual)
+      || (row?.snapshot?.overview?.monthlyCategories || []).some(c => Number.isFinite(c.actual));
+    const pools = [
+      matched.filter(row => isExplicitStoreRow(row) && hasRichStore(row)),
+      matched.filter(row => isExplicitStoreRow(row)),
+      matched.filter(row => hasRichStore(row)),
+      matched,
+      unnamedFallback.filter(row => isExplicitStoreRow(row) && hasRichStore(row)),
+      unnamedFallback,
+    ];
+    for (const pool of pools) {
+      for (const row of pool) {
+        const key = String(row.report_date || '').slice(0, 10);
+        if (!key || byDate.has(key)) continue;
+        byDate.set(key, row);
+      }
     }
     return [...byDate.values()].sort((a, b) => String(a.report_date).localeCompare(String(b.report_date)));
   }
@@ -420,6 +449,7 @@
     const owner = user.id;
     get('saveHistoryBtn').disabled = true;
     try {
+      await client.auth.getSession();
       const snapshot = BIReportSession.snapshot();
       const encoded = JSON.stringify(snapshot);
       if (new TextEncoder().encode(encoded).length > 950_000) throw new Error('Báo cáo quá lớn để lưu. Hãy giảm số ngành hàng hoặc nhân viên đã chọn.');
@@ -476,8 +506,10 @@
       btn.disabled = true;
       status('Đang tổng hợp dữ liệu tháng và tạo file Excel…', false, 'historyStatus');
       try {
-        const count = await BIReportSession.exportMonthlySummary(ym);
-        status(`Đã tạo file Excel tổng hợp tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)} (${count} ngày dữ liệu).`, false, 'historyStatus');
+        const info = await BIReportSession.exportMonthlySummary(ym);
+        const count = typeof info === 'number' ? info : info.count;
+        const dates = typeof info === 'object' && info?.salesDates?.length ? `: ${info.salesDates.join(', ')}` : '';
+        status(`Đã tạo file Excel tổng hợp tháng ${ym.slice(5, 7)}/${ym.slice(0, 4)} (${count} ngày bán${dates}).`, false, 'historyStatus');
       } catch (error) {
         status(error.message || 'Không xuất được file tổng hợp tháng.', true, 'historyStatus');
       } finally {
