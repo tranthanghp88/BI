@@ -1,5 +1,5 @@
 (() => {
-  const titles = { people: 'Nhân viên', store: 'Lũy kế siêu thị', realtime: 'Realtime' };
+  const titles = { store: 'Lũy kế siêu thị', people: 'Nhân viên', realtime: 'Realtime' };
   const columns = {
     people: { id: 'User', name: 'Họ tên', revenue: 'Doanh thu QĐ', target: 'Target cá nhân', projected: '% HT Target', deferred: 'DT trả chậm', installmentRate: 'Tỷ trọng trả chậm (%)', bill: 'Lượt bill', attachment: 'Bán kèm (%)', note: 'Nhận xét của QL' },
     categories: { name: 'Ngành hàng', unit: 'Đơn vị', target: 'Target ngày', actual: 'Thực hiện', rate: '% HT ngày' },
@@ -3985,11 +3985,14 @@
       }
       if (snapshot.chosen === 'people' && !snapshot.people.length && !rosterEnabled) throw new Error('Chưa có dữ liệu nhân viên.');
       const action = event.submitter?.value;
+      const syncToCloud = async () => {
+        if (!rosterOwner || !globalThis.BIAccount?.saveReportSilent) return;
+        const saved = await BIAccount.saveReportSilent(BIReportSession.snapshot());
+        if (saved && !output.textContent) output.textContent = 'Đã tự động lưu báo cáo lên máy chủ.';
+      };
       if (action === 'excel') {
         downloadBlob(await createExcel(snapshot, name, date), `${titles[snapshot.chosen]} ${name}.xlsx`);
-        if (snapshot.chosen === 'store' && rosterOwner && globalThis.BIAccount?.saveReportSilent) {
-          BIAccount.saveReportSilent(BIReportSession.snapshot());
-        }
+        await syncToCloud();
       } else {
         const reports = buildReport(snapshot, date);
         const report = snapshot.chosen === 'people' ? reports.find(sheet => sheet.layout === snapshot.peopleLayout) : reports[0];
@@ -4000,10 +4003,8 @@
           const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
           if (!blob) throw new Error('Không tạo được ảnh báo cáo.');
           downloadBlob(blob, `${report.name} ${name}.png`);
-          if (snapshot.chosen === 'store' && rosterOwner && globalThis.BIAccount?.saveReportSilent) {
-            BIAccount.saveReportSilent(BIReportSession.snapshot());
-          }
         }
+        await syncToCloud();
       }
     } catch (error) { output.textContent = error.message; }
   });

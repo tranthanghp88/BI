@@ -13,7 +13,16 @@
   let prefsTableMissing = false;
   let lastSilentSaveSig = '';
   const normalizeShopKey = value => String(value || '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase().replace(/\s+/g, ' ').trim();
-  const isStoreRow = row => row?.period === 'Lũy kế siêu thị' || row?.snapshot?.overview?.chosen === 'store';
+  const isRealtimeRow = row => row?.period === 'Realtime' || row?.snapshot?.overview?.chosen === 'realtime';
+  const hasCumulativeData = row => {
+    const ov = row?.snapshot?.overview;
+    if (!ov) return false;
+    return Number.isFinite(ov.store?.actual)
+      || (ov.monthlyCategories || []).some(c => Number.isFinite(c.actual))
+      || (ov.people || []).some(p => Number.isFinite(p.revenue));
+  };
+  const isExplicitStoreRow = row => !isRealtimeRow(row) && (row?.period === 'Lũy kế siêu thị' || row?.snapshot?.overview?.chosen === 'store');
+  const isCumulativeFallbackRow = row => !isRealtimeRow(row) && hasCumulativeData(row);
   function cumulativeMonthOf(isoDate) {
     const m = String(isoDate || '').slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!m) return '';
@@ -318,6 +327,8 @@
       const { error } = await client.from(table).insert({ shop, period: period || 'Lũy kế siêu thị', report_date: reportDate, snapshot });
       if (error || owner !== user?.id) return false;
       lastSilentSaveSig = sig;
+      if (get('historyBtn')?.getAttribute('aria-expanded') === 'true') await listReports(true);
+      if (owner === user?.id) status('Đã lưu báo cáo lên máy chủ (60 ngày).', false, 'saveHistoryStatus');
       return true;
     } catch {
       return false;
@@ -333,18 +344,18 @@
     const { data, error } = await client.from(table)
       .select('report_date,shop,period')
       .order('report_date', { ascending: false })
-      .limit(250);
+      .limit(300);
     if (!error && Array.isArray(data)) {
       const wantShop = normalizeShopKey(shopName);
       for (const row of data) {
-        if (row.period && row.period !== 'Lũy kế siêu thị') continue;
+        if (row.period === 'Realtime') continue;
         if (wantShop && normalizeShopKey(row.shop) !== wantShop) continue;
         const ym = cumulativeMonthOf(row.report_date);
         if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
       }
       if (wantShop && months.size <= 1) {
         for (const row of data) {
-          if (row.period && row.period !== 'Lũy kế siêu thị') continue;
+          if (row.period === 'Realtime') continue;
           const ym = cumulativeMonthOf(row.report_date);
           if (/^\d{4}-\d{2}$/.test(ym)) months.add(ym);
         }
@@ -362,16 +373,23 @@
       .gte('report_date', start)
       .lte('report_date', end)
       .order('created_at', { ascending: false })
-      .limit(300);
+      .limit(500);
     if (error) throw new Error('Không đọc được lịch sử tháng từ máy chủ.');
-    const storeRows = (data || []).filter(isStoreRow);
+    const candidates = (data || []).filter(row => (isExplicitStoreRow(row) || isCumulativeFallbackRow(row)) && hasCumulativeData(row));
     const wantShop = normalizeShopKey(shopName);
-    let matched = wantShop ? storeRows.filter(row => normalizeShopKey(row.shop) === wantShop) : storeRows;
-    if (!matched.length && wantShop && storeRows.length) {
-      const latestShopKey = normalizeShopKey(storeRows[0].shop);
-      matched = storeRows.filter(row => normalizeShopKey(row.shop) === latestShopKey);
+    let matched = wantShop ? candidates.filter(row => normalizeShopKey(row.shop) === wantShop) : candidates;
+    if (!matched.length && wantShop && candidates.length) {
+      const latestShopKey = normalizeShopKey(candidates[0].shop);
+      matched = candidates.filter(row => normalizeShopKey(row.shop) === latestShopKey);
     }
+    // Prefer latest explicit "Lũy kế siêu thị" row per report_date; fall back to latest cumulative row (e.g. saved while on "Nhân viên" tab).
     const byDate = new Map();
+    for (const row of matched) {
+      if (!isExplicitStoreRow(row)) continue;
+      const key = String(row.report_date || '').slice(0, 10);
+      if (!key || byDate.has(key)) continue;
+      byDate.set(key, row);
+    }
     for (const row of matched) {
       const key = String(row.report_date || '').slice(0, 10);
       if (!key || byDate.has(key)) continue;
