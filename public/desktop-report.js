@@ -2208,11 +2208,15 @@
         if (!ov || !d) continue;
         dayMap.set(d, toDayEntry(ov, d, row.shop));
       }
-      // Include current on-screen Lũy kế siêu thị draft if its cumulative sales month matches ym
+      // Include current on-screen Lũy kế siêu thị draft ONLY if it has actual scanned/entered sales data
+      // (ignore pre-filled store.target from Roster so an empty PC screen never overwrites cloud data saved from mobile!).
       const current = capture();
-      const hasCurrentStoreData = Object.values(current.store || {}).some(Number.isFinite) ||
-        current.people.some(p => Number.isFinite(p.revenue)) ||
-        current.monthlyCategories.some(c => Number.isFinite(c.actual));
+      const hasCurrentStoreData = Number.isFinite(current.store?.actual) ||
+        Number.isFinite(current.store?.loan) ||
+        Number.isFinite(current.store?.forecast) ||
+        current.people.some(p => Number.isFinite(p.revenue) || Number.isFinite(p.deferred)) ||
+        current.monthlyCategories.some(c => Number.isFinite(c.actual)) ||
+        current.detail.some(d => (d.basis === 'monthly' || !d.basis) && Number.isFinite(d.actual));
       if (current.chosen === 'store' && hasCurrentStoreData && cumulativeMonthOf(dateIso) === ym) {
         dayMap.set(dateIso, toDayEntry(current, dateIso, activeShop));
       }
@@ -3992,8 +3996,17 @@
       }
       if (snapshot.chosen === 'people' && !snapshot.people.length && !rosterEnabled) throw new Error('Chưa có dữ liệu nhân viên.');
       const action = event.submitter?.value;
+      const hasSnapshotSalesData = snapshot.chosen === 'realtime'
+        ? (Number.isFinite(snapshot.realtime?.actual) || Number.isFinite(snapshot.realtime?.loan)
+          || snapshot.people.some(p => Number.isFinite(p.revenue) || Number.isFinite(p.deferred))
+          || snapshot.categories.some(c => Number.isFinite(c.actual))
+          || snapshot.detail.some(d => Number.isFinite(d.actual)))
+        : (Number.isFinite(snapshot.store?.actual) || Number.isFinite(snapshot.store?.loan) || Number.isFinite(snapshot.store?.forecast)
+          || snapshot.people.some(p => Number.isFinite(p.revenue) || Number.isFinite(p.deferred))
+          || snapshot.monthlyCategories.some(c => Number.isFinite(c.actual))
+          || snapshot.detail.some(d => Number.isFinite(d.actual)));
       const syncToCloud = async () => {
-        if (!rosterOwner || !globalThis.BIAccount?.saveReportSilent) return;
+        if (!rosterOwner || !hasSnapshotSalesData || !globalThis.BIAccount?.saveReportSilent) return;
         const saved = await BIAccount.saveReportSilent(BIReportSession.snapshot());
         if (saved && !output.textContent) output.textContent = 'Đã tự động lưu báo cáo lên máy chủ.';
       };
