@@ -157,12 +157,12 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
     throw new Error('Số bảng trong báo cáo không hợp lệ.');
   }
   const workbook = new ExcelJS.Workbook();
-  for (const { name, blocks, layout, cards, headings, revenueSummary } of sheets) {
+  for (const { name, blocks, layout, cards, headings, headingStats, revenueSummary } of sheets) {
     const sheet = workbook.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 3 }] });
     const personal = layout === 'personal';
     const matrix = layout === 'matrix';
     const lastCol = personal ? 23 : Math.max(6, ...blocks.map(block => block.headers.length));
-    const titleCol = matrix ? 3 : 1;
+    const titleCol = matrix ? 1 : 1;
     sheet.mergeCells(1, titleCol, 1, lastCol);
     const heading = matrix ? `Theo dõi thi đua ngành hàng · Tháng ${date.slice(5, 7)}/${date.slice(0, 4)}` : layout ? name : title;
     const titleCell = sheet.getCell(1, titleCol);
@@ -178,8 +178,16 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
       const edge = strong => ({ style: strong ? 'medium' : 'thin', color: { argb: strong ? 'FF325985' : 'FFD1DEEC' } });
       cell.border = { left: edge(left), right: edge(right), top: edge(top), bottom: edge(bottom) };
     }
-    function writeBlock(block, top, start, spans = block.headers.map(() => 1), { first = false, last = false, highlight = false } = {}) {
-      const { title: section, headers, rows, percentages = [], accent } = block;
+    const rankPrefix = r => r === 1 ? '🥇 ' : r === 2 ? '🥈 ' : r === 3 ? '🥉 ' : Number.isFinite(r) ? `#${r} ` : '';
+    const matrixStats = matrix ? (headingStats || headings.map((title, idx) => ({
+      title, rank: idx + 1, achieved: 0, total: 0, ratio: null, good: true, isShop: title === 'Tổng siêu thị' || title === 'TỔNG SIÊU THỊ',
+    }))) : [];
+    function matrixBorders(cell, { leftStrong = false, rightStrong = false, topStrong = false, bottomStrong = false } = {}) {
+      const edge = strong => ({ style: strong ? 'medium' : 'thin', color: { argb: strong ? 'FF1E4B85' : 'FFBCCBE0' } });
+      cell.border = { left: edge(leftStrong), right: edge(rightStrong), top: edge(topStrong), bottom: edge(bottomStrong) };
+    }
+    function writeBlock(block, top, start, spans = block.headers.map(() => 1), { first = false, last = false, highlight = false, rankNum = null } = {}) {
+      const { title: section, headers, rows, percentages = [], accent, actionText } = block;
       const goalPalettes = {
         dayGoal: { head: '0B6E4F', sub: 'D4F2E3', body: 'F2FBF6', subText: '0B5D3B', bodyText: '085C37' },
         weekGoal: { head: '154A96', sub: 'D8E8FC', body: 'F0F6FF', subText: '123C7A', bodyText: '0D3B7A' },
@@ -218,7 +226,7 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
         } else {
           if (span > 1) sheet.mergeCells(headRow, start, headRow, start + span - 1);
           const heading = sheet.getCell(headRow, start);
-          heading.value = section;
+          heading.value = personal && first && Number.isFinite(rankNum) ? `${rankPrefix(rankNum)}${section}` : section;
           styleCell(heading, {
             fill: highlight ? '102D57' : goalStyle ? goalStyle.head : personal && !first ? 'DBE9F9' : '083A8D',
             color: personal ? first ? 'FFDF69' : '173C6B' : 'FFFFFF',
@@ -252,28 +260,48 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           if (numeric) cell.numFmt = percentages.includes(offset) ? '0.0%'
             : goalStyle || Number.isInteger(cell.value) ? '#,##0' : '#,##0.0';
           const projected = !header && numeric && ['% dự kiến','% HT','% HT target ngày','% HT Target ngày','% HT Target','% HT ngày'].includes(label);
-          const personalThreeTier = projected && ((personal && label === '% dự kiến') || (revenueSummary === 'realtime' && label === '% HT ngày'));
+          const personalThreeTier = projected && ((personal && label === '% dự kiến') || (matrix && label === '% dự kiến') || (revenueSummary === 'realtime' && label === '% HT ngày'));
           const doneGoal = !header && label === 'Còn lại' && (value === 'Đạt' || value === 'Đã về số');
           const ratioMatch = !header && label === 'Thi đua NH' && typeof value === 'string' ? value.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
           const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;
           const primary = highlight && !header && (offset === 0 || offset === (revenueSummary === 'realtime' ? 2 : 4));
           const personalHeroVal = personal && first && !header && offset <= 2;
+          const matrixGroupIdx = matrix && offset >= 2 ? Math.floor((offset - 2) / 3) : -1;
+          const matrixSubIdx = matrix && offset >= 2 ? (offset - 2) % 3 : -1;
+          const matrixIsShop = matrix && matrixGroupIdx >= 0 && Boolean(matrixStats[matrixGroupIdx]?.isShop);
+          const matrixHeatmapFill = matrix && personalThreeTier
+            ? (value >= 1 ? 'E4F7EC' : value >= 0.8 ? 'FEF4DD' : 'FDEBEC')
+            : null;
           styleCell(cell, {
             fill: highlight ? header ? '204B7B' : 'E8F1FC'
               : goalStyle ? (header ? goalStyle.sub : goalStyle.body)
               : personalHeroVal ? (offset === 0 ? 'E9F2FE' : offset === 1 ? 'EAF7EF' : 'F3F8FF')
-              : !showHeaders ? 'FFF6D6' : matrix && offset === 1 ? 'D4ECAA' : header ? personal ? 'FBEFC7' : 'FFDF69' : index % 2 ? 'FFFFFF' : 'EDF5FF',
+              : !showHeaders ? 'FFF6D6'
+              : matrixHeatmapFill ? matrixHeatmapFill
+              : header ? (matrix && matrixIsShop ? 'DBE9FB' : matrix ? 'FFF2C2' : personal ? 'FBEFC7' : 'FFDF69')
+              : matrix && matrixIsShop ? (index % 2 ? 'F4F8FF' : 'E8F1FD')
+              : index % 2 ? 'FFFFFF' : (matrix ? 'F2F7FC' : 'EDF5FF'),
             color: highlight && header ? 'FFFFFF'
               : goalStyle ? (header ? goalStyle.subText : goalStyle.bodyText)
+              : header && matrix && matrixIsShop ? '0B3A82'
               : personalThreeTier ? (value >= 1 ? '08783F' : value >= 0.8 ? 'B45309' : 'BD2130')
               : projected ? (value >= 1 ? '08783F' : 'BD2130')
               : doneGoal ? '08783F'
               : personalHeroVal && offset === 0 ? '0B3A82'
               : ratio !== null ? (ratio >= 0.5 ? '08783F' : 'BD2130') : '181818',
             size: primary ? 23 : goalStyle ? (header ? 12 : 18) : personalHeroVal ? 14 : highlight ? header ? 12 : 15 : 11,
-            bold: highlight || Boolean(goalStyle) || personalHeroVal || header || projected || doneGoal || ratio !== null, align: numeric ? 'right' : 'left',
+            bold: highlight || Boolean(goalStyle) || personalHeroVal || header || projected || doneGoal || ratio !== null || (matrix && (offset <= 1 || matrixIsShop)),
+            align: (matrix && (header || offset === 0)) ? 'center' : numeric ? 'right' : 'left',
           });
           if (personal) personalBorders(cell, { left: offset === 0, right: offset === headers.length - 1, bottom: last && index === data.length - 1 });
+          if (matrix) {
+            matrixBorders(cell, {
+              leftStrong: offset === 0 || offset === 1 || (offset >= 2 && matrixSubIdx === 0),
+              rightStrong: offset === 0 || offset === 1 || (offset >= 2 && matrixSubIdx === 2),
+              topStrong: false,
+              bottomStrong: header,
+            });
+          }
           if (personal || matrix) {
             const chars = Math.max(8, (matrix && offset === 1 ? 33 : spans[offset] * 13) - 2);
             const lines = typeof value === 'string' ? value.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / chars)), 0) : 1;
@@ -281,20 +309,29 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
           }
         });
       }
-      return top + data.length + (personal ? 0 : 1);
+      let nextTop = top + data.length;
+      if (actionText && !matrix) {
+        const actRow = sheet.getRow(nextTop++);
+        if (span > 1) sheet.mergeCells(actRow.number, start, actRow.number, start + span - 1);
+        const actCell = actRow.getCell(start);
+        actCell.value = `Hành động tuần:\n${actionText}`;
+        styleCell(actCell, { fill: 'FFFFFF', color: '1A3152', size: 11, bold: false, align: 'left' });
+        actRow.height = Math.max(36, 18 + actionText.split(/\r?\n/).length * 16);
+      }
+      return nextTop + (personal ? 0 : 1);
     }
     let top = 4;
     if (personal) {
       for (let i = 0; i < cards.length; i += 3) {
         let bottom = top;
-        cards.slice(i, i + 3).forEach(({ blocks }, col) => {
+        cards.slice(i, i + 3).forEach(({ blocks, rank: cardRank }, col) => {
           let next = top;
           for (const [index, block] of blocks.entries()) {
             const spans = block.headers.length === 5
               ? (index === 0 ? [2, 2, 1, 1, 1] : [3, 1, 1, 1, 1])
               : block.headers.length === 4 ? [3, 1, 1, 2]
               : block.headers.length === 1 ? [7] : undefined;
-            next = writeBlock(block, next, 1 + col * 8, spans, { first: index === 0, last: index === blocks.length - 1 });
+            next = writeBlock(block, next, 1 + col * 8, spans, { first: index === 0, last: index === blocks.length - 1, rankNum: index === 0 ? cardRank : null });
           }
           bottom = Math.max(bottom, next);
         });
@@ -304,21 +341,66 @@ async function createDashboardWorkbook({ title, shop, period, date, sheets }) {
       sheet.views = [{ state: 'frozen', ySplit: 3, showGridLines: false }];
       for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col % 8 === 0 ? 4 : 14;
     } else if (matrix) {
-      for (const [index, person] of headings.entries()) {
+      // Write subheader & data rows first, then merge A4:A5 (STT) and B4:B5 (Ngành hàng) and add styled group headers + footer row
+      const nextAfterData = writeBlock(blocks[0], top + 1, 1);
+      sheet.mergeCells(top, 1, top + 1, 1);
+      sheet.mergeCells(top, 2, top + 1, 2);
+      sheet.getCell(top, 1).value = 'STT';
+      styleCell(sheet.getCell(top, 1), { fill: 'FFDF69', color: '122849', bold: true, align: 'center' });
+      sheet.getCell(top, 2).value = 'Ngành hàng';
+      styleCell(sheet.getCell(top, 2), { fill: 'FFDF69', color: '122849', bold: true, align: 'center' });
+      matrixBorders(sheet.getCell(top, 1), { leftStrong: true, rightStrong: true, topStrong: true, bottomStrong: false });
+      matrixBorders(sheet.getCell(top + 1, 1), { leftStrong: true, rightStrong: true, topStrong: false, bottomStrong: true });
+      matrixBorders(sheet.getCell(top, 2), { leftStrong: true, rightStrong: true, topStrong: true, bottomStrong: false });
+      matrixBorders(sheet.getCell(top + 1, 2), { leftStrong: true, rightStrong: true, topStrong: false, bottomStrong: true });
+
+      matrixStats.forEach((item, index) => {
         const col = 3 + index * 3;
         sheet.mergeCells(top, col, top, col + 2);
-        sheet.getCell(top, col).value = person;
-        styleCell(sheet.getCell(top, col), { fill: 'FFDF69', bold: true });
-      }
-      sheet.getRow(top).height = 31;
-      sheet.getCell(top, 2).value = 'Nhân viên';
-      styleCell(sheet.getCell(top, 2), { fill: 'D4ECAA', bold: true });
-      writeBlock(blocks[0], top + 1, 1);
+        const cell = sheet.getCell(top, col);
+        const belowAvg = !item.isShop && item.ratio !== null && !item.good;
+        cell.value = item.isShop ? item.title : `${rankPrefix(item.rank)}${item.title}`;
+        styleCell(cell, {
+          fill: item.isShop ? '0B3A82' : belowAvg ? 'FDE2E5' : 'FFDF69',
+          color: item.isShop ? 'FFDF69' : belowAvg ? '9F1239' : '122849',
+          bold: true, align: 'center',
+        });
+        for (let k = 0; k < 3; k++) {
+          matrixBorders(sheet.getCell(top, col + k), { leftStrong: k === 0, rightStrong: k === 2, topStrong: true, bottomStrong: false });
+        }
+      });
+      sheet.getRow(top).height = 34;
+
+      // Footer row: Tổng đạt NH
+      const footRowIdx = nextAfterData - 1;
+      const footRow = sheet.getRow(footRowIdx);
+      footRow.height = 28;
+      sheet.mergeCells(footRowIdx, 1, footRowIdx, 2);
+      const lblCell = footRow.getCell(1);
+      lblCell.value = 'Tổng đạt NH';
+      styleCell(lblCell, { fill: 'FFF2C2', color: '08347A', bold: true, align: 'center' });
+      matrixBorders(footRow.getCell(1), { leftStrong: true, rightStrong: false, topStrong: true, bottomStrong: true });
+      matrixBorders(footRow.getCell(2), { leftStrong: false, rightStrong: true, topStrong: true, bottomStrong: true });
+      matrixStats.forEach((item, index) => {
+        const col = 3 + index * 3;
+        sheet.mergeCells(footRowIdx, col, footRowIdx, col + 2);
+        const pctNum = item.total > 0 ? Math.round((item.achieved / item.total) * 100) : 0;
+        const c = footRow.getCell(col);
+        c.value = item.total > 0 ? `Đạt ${item.achieved}/${item.total} NH (${pctNum}%)` : '—';
+        styleCell(c, {
+          fill: item.good ? 'E4F7EC' : 'FDEBEC',
+          color: item.good ? '08783F' : 'BD2130',
+          bold: true, align: 'center',
+        });
+        for (let k = 0; k < 3; k++) {
+          matrixBorders(footRow.getCell(col + k), { leftStrong: k === 0, rightStrong: k === 2, topStrong: true, bottomStrong: true });
+        }
+      });
       sheet.views = [{ state: 'frozen', xSplit: 2, ySplit: 5 }];
-      for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col === 1 ? 7 : col === 2 ? 34 : 15;
+      for (let col = 1; col <= lastCol; col++) sheet.getColumn(col).width = col === 1 ? 7 : col === 2 ? 34 : 14;
     } else {
       for (const [index, block] of blocks.entries()) top = writeBlock(block, top, 1, undefined, { highlight: Boolean(revenueSummary) && index === 0 });
-      for (const column of sheet.columns) column.width = [14, 34, 24, 20, 18, 18, 18][column.number - 1] || 18;
+      for (const column of sheet.columns) column.width = [10, 14, 28, 16, 16, 14, 16, 16, 16][column.number - 1] || 16;
     }
   }
   return workbook.xlsx.writeBuffer();

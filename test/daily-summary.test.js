@@ -269,3 +269,55 @@ test('styles personal KPI card with 5-column competition table, Đạt, and achi
   });
   assert.ok(foundBadge && foundDone);
 });
+
+test('styles redesigned Matrix Excel with merged yellow STT/Ngành hàng, below-avg red Rank 1, and Tổng đạt NH footer', async () => {
+  const bytes = await createDashboardWorkbook({
+    title: 'Nhân viên',
+    shop: '1435',
+    period: '',
+    date: '2026-12-30',
+    sheets: [{
+      name: 'Thi đua ngành hàng',
+      layout: 'matrix',
+      headings: ['62051 - Trần Đại Phước', 'TỔNG SIÊU THỊ'],
+      headingStats: [
+        { title: '62051 - Trần Đại Phước', rank: 1, achieved: 1, total: 3, ratio: 1 / 3, good: false, isShop: false },
+        { title: 'TỔNG SIÊU THỊ', rank: null, achieved: 2, total: 3, ratio: 2 / 3, good: true, isShop: true },
+      ],
+      blocks: [{
+        title: 'Theo dõi thi đua ngành hàng',
+        headers: ['STT', 'Ngành hàng', 'Target', 'Lũy kế', '% dự kiến', 'Target', 'Lũy kế', '% dự kiến'],
+        rows: [
+          [1, 'Tivi TCL', 5, 6, 1.25, 30, 36, 1.25],
+          [2, 'CE Samsung', 45, 35, 0.85, 230, 220, 1.02],
+          [3, 'Điện thoại OPPO', 85, 40, 0.55, 500, 300, 0.65],
+        ],
+        percentages: [4, 7],
+      }],
+    }],
+  });
+  const wb = new ExcelJS.Workbook();
+  await wb.xlsx.load(bytes);
+  const sheet = wb.worksheets[0];
+  assert.equal(sheet.getCell('A4').value, 'STT');
+  assert.equal(sheet.getCell('A4').fill.fgColor.argb, 'FFFFDF69');
+  assert.equal(sheet.getCell('B4').value, 'Ngành hàng');
+  assert.equal(sheet.getCell('B4').fill.fgColor.argb, 'FFFFDF69');
+  // Rank 1 below 50% average => red-tinted header & red footer
+  assert.match(String(sheet.getCell('C4').value), /🥇/);
+  assert.equal(sheet.getCell('C4').fill.fgColor.argb, 'FFFDE2E5');
+  assert.equal(sheet.getCell('F4').fill.fgColor.argb, 'FF0B3A82');
+  // Uniform striping on Ngành hàng (white on row 6, soft blue on row 7 — NOT green D4ECAA)
+  assert.equal(sheet.getCell('B6').fill.fgColor.argb, 'FFFFFFFF');
+  assert.equal(sheet.getCell('B7').fill.fgColor.argb, 'FFF2F7FC');
+  // 3-tier % projected heatmap
+  assert.equal(sheet.getCell('E6').fill.fgColor.argb, 'FFE4F7EC');
+  assert.equal(sheet.getCell('E7').fill.fgColor.argb, 'FFFEF4DD');
+  assert.equal(sheet.getCell('E8').fill.fgColor.argb, 'FFFDEBEC');
+  // Footer Tổng đạt NH row (row 9)
+  assert.equal(sheet.getCell('A9').value, 'Tổng đạt NH');
+  assert.equal(sheet.getCell('C9').value, 'Đạt 1/3 NH (33%)');
+  assert.equal(sheet.getCell('C9').font.color.argb, 'FFBD2130');
+  assert.equal(sheet.getCell('F9').value, 'Đạt 2/3 NH (67%)');
+  assert.equal(sheet.getCell('F9').font.color.argb, 'FF08783F');
+});

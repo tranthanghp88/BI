@@ -325,6 +325,16 @@
   font-weight: 600;
 }
 .ocr-alert-summary-bar[hidden] { display: none; }
+.dashboard .week-action-field { grid-column: 1 / -1; }
+.dashboard .week-action-field textarea {
+  width: 100%;
+  min-height: 56px;
+  padding: 8px 10px;
+  border: 1px solid #c9d5e2;
+  border-radius: 6px;
+  font: inherit;
+  resize: vertical;
+}
 .dashboard .roster-matrix-table .emp-col small { display: block; color: #5b6d85; font-weight: 400; font-size: 11px; }
 .dashboard .roster-matrix-table input[data-numeric] {
   width: 82px;

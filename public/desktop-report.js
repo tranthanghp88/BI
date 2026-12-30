@@ -75,12 +75,14 @@
       <fieldset data-template="store"><legend>Mục tiêu</legend>
         <div class="dashboard-fields">
           <label class="check-field"><input type="checkbox" name="showDay"> Hiện mục tiêu ngày</label>
+          <label class="check-field" data-goal-fields="day" hidden><input type="checkbox" name="showDayCategories"> Hiện mục tiêu ngày theo ngành hàng</label>
           <label class="check-field"><input type="checkbox" name="showWeek"> Hiện mục tiêu tuần</label>
         </div>
         <div class="dashboard-fields" data-goal-fields="week" hidden>
           <label>Ngày bắt đầu tuần<input name="weekStart" placeholder="dd/mm/yyyy" inputmode="numeric" maxlength="10"></label>
           <label>Mục tiêu doanh thu tuần<input name="weekGoal"></label>
           <label>Doanh thu bình quân/ngày<input name="weekDaily"></label>
+          <label class="week-action-field">Hành động tuần<textarea name="weekAction" rows="2" placeholder="Nhập hành động tuần (có thể xuống dòng nhiều ý)..."></textarea></label>
         </div>
       </fieldset>
       ${Object.entries(columns).map(([kind, labels]) => `
@@ -1168,6 +1170,8 @@
     delete realtimeTarget.dataset.automatic;
     field('weekGoal').value = '';
     field('weekDaily').value = '';
+    if (field('weekAction')) field('weekAction').value = '';
+    if (field('showDayCategories')) field('showDayCategories').checked = false;
     canvas.hidden = true;
     const output = panel.querySelector('[data-overview-status]');
     if (output) output.textContent = '';
@@ -1852,7 +1856,7 @@
       monthlyCategories: rows('monthly'),
       store: readTotals('store'), realtime: { ...realtime, monthlyTarget: parseReportNumber(realtimeMonth.value),
         sourceTarget: realtimeSourceTarget, time: field('realtimeTime').value },
-      goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','showDay','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
+      goals: Object.fromEntries(['dayGoal','weekStart','weekGoal','weekDaily','weekAction','showDay','showDayCategories','showWeek','expectedPercent','weekdayWeight','weekendWeight'].map(key => [
         key, key === 'dayGoal' && dayGoal.dataset.automatic ? '' : field(key).type === 'checkbox' ? field(key).checked : field(key).value,
       ])) };
   }
@@ -1886,9 +1890,14 @@
   }
 
   function updateGoalFields() {
+    const dayCatField = panel.querySelector('[data-goal-fields="day"]');
+    if (dayCatField) {
+      dayCatField.hidden = !(choice.value === 'store' && field('showDay').checked);
+      for (const control of dayCatField.querySelectorAll('input')) control.disabled = dayCatField.hidden;
+    }
     const weekFields = panel.querySelector('[data-goal-fields="week"]');
     weekFields.hidden = !field('showWeek').checked;
-    for (const control of weekFields.querySelectorAll('input, button')) control.disabled = weekFields.hidden;
+    for (const control of weekFields.querySelectorAll('input, textarea, button')) control.disabled = weekFields.hidden;
     const weekly = choice.value === 'store' && field('showWeek').checked;
     for (const element of panel.querySelectorAll('[data-day-allocation]')) {
       element.hidden = weekly || Boolean(element.dataset.template && element.dataset.template !== choice.value);
@@ -2685,7 +2694,17 @@
       ? (target > 0 && actual >= target ? 'Đạt' : roundAmount(target - actual))
       : null;
     const nameOf = person => [person.id, person.name].filter(Boolean).join(' - ');
-    const cards = people.map(person => {
+    const achievedCountFor = personId => labels.filter(label => {
+      const [, , proj] = detailValues(personId, label);
+      return Number.isFinite(proj) && proj >= 1;
+    }).length;
+    // Personal KPI: rank by Doanh thu QĐ descending
+    const peopleByRevenue = [...people].sort((a, b) =>
+      rank(b.revenue) - rank(a.revenue)
+      || achievedCountFor(b.id) - achievedCountFor(a.id)
+      || String(a.name || '').localeCompare(String(b.name || ''), 'vi'),
+    );
+    const cards = peopleByRevenue.map((person, cardIndex) => {
       const catEntries = labels.map((label, origIdx) => {
         const [target, actual, projected] = detailValues(person.id, label);
         return { label, origIdx, target, actual, remaining: remainingLabel(target, actual), projected };
@@ -2696,6 +2715,7 @@
         || a.origIdx - b.origIdx,
       );
       const achievedCount = catEntries.filter(item => Number.isFinite(item.projected) && item.projected >= 1).length;
+      const achievedGood = labels.length ? achievedCount / labels.length >= 0.5 : (Number.isFinite(person.projected) ? person.projected >= 100 : true);
       const catBlock = labels.length
         ? Object.assign(
             section('Thi đua ngành hàng', ['Ngành hàng', 'Target', 'Lũy kế', 'Còn lại', '% dự kiến'],
@@ -2703,27 +2723,51 @@
             { badge: { text: `Đạt ${achievedCount}/${labels.length} NH`, good: achievedCount / labels.length >= 0.5 } },
           )
         : null;
-      return { blocks: [
-        section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', 'Tỉ trọng trả chậm'],
-          [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate)]], [2, 4]),
-        ...(catBlock ? [catBlock] : []),
-        ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
-      ] };
+      return {
+        rank: cardIndex + 1,
+        achievedGood,
+        blocks: [
+          section(nameOf(person), ['Target QĐ', 'Lũy kế QĐ', '% HT Target', 'DT trả chậm', 'Tỉ trọng trả chậm'],
+            [[person.target, person.revenue, pct(person.projected), person.deferred, pct(person.installmentRate)]], [2, 4]),
+          ...(catBlock ? [catBlock] : []),
+          ...(person.note ? [section('Nhận xét của QL', ['Nội dung'], [[person.note]])] : []),
+        ],
+      };
     });
+    // Matrix: rank employees left-to-right by achieved NH count descending, tie-breaking by Doanh thu QĐ descending
+    const peopleByAchieved = [...people].sort((a, b) =>
+      achievedCountFor(b.id) - achievedCountFor(a.id)
+      || rank(b.revenue) - rank(a.revenue)
+      || String(a.name || '').localeCompare(String(b.name || ''), 'vi'),
+    );
     const includeShop = Array.from(shops.values()).some(row => Number.isFinite(row.actual) || Number.isFinite(row.target));
-    const headings = people.map(nameOf);
-    if (includeShop) headings.push('Tổng siêu thị');
-    const headers = ['STT', 'Ngành hàng', ...headings.flatMap(() => ['Target', 'Lũy kế', '% dự kiến'])];
     const orderedLabels = [...labels].sort((a, b) => byShopCompletion(shops.get(normalizeName(a)), shops.get(normalizeName(b))));
+    const headingStats = peopleByAchieved.map((person, index) => {
+      const achieved = achievedCountFor(person.id);
+      const total = orderedLabels.length;
+      const ratio = total > 0 ? achieved / total : null;
+      return { title: nameOf(person), rank: index + 1, achieved, total, ratio, good: ratio !== null ? ratio >= 0.5 : true, isShop: false };
+    });
+    if (includeShop) {
+      const shopAchieved = orderedLabels.filter(label => {
+        const row = shops.get(normalizeName(label));
+        return Number.isFinite(row?.projected) && row.projected >= 100;
+      }).length;
+      const total = orderedLabels.length;
+      const ratio = total > 0 ? shopAchieved / total : null;
+      headingStats.push({ title: 'TỔNG SIÊU THỊ', rank: null, achieved: shopAchieved, total, ratio, good: ratio !== null ? ratio >= 0.5 : true, isShop: true });
+    }
+    const headings = headingStats.map(item => item.title);
+    const headers = ['STT', 'Ngành hàng', ...headings.flatMap(() => ['Target', 'Lũy kế', '% dự kiến'])];
     const matrix = section('Theo dõi thi đua ngành hàng', headers, orderedLabels.map((label, index) => {
       const key = normalizeName(label);
-      const metrics = people.flatMap(person => detailValues(person.id, label));
+      const metrics = peopleByAchieved.flatMap(person => detailValues(person.id, label));
       if (includeShop) metrics.push(...values(shops.get(key)));
       return [index + 1, label, ...metrics];
     }), headings.map((_, index) => 4 + index * 3));
     return [
       { name: 'KPI cá nhân', layout: 'personal', cards },
-      { name: 'Thi đua ngành hàng', layout: 'matrix', headings, blocks: [matrix] },
+      { name: 'Thi đua ngành hàng', layout: 'matrix', headings, headingStats, blocks: [matrix] },
     ];
   }
 
@@ -2839,46 +2883,68 @@
       if (!achievedByEmployee.has(id)) achievedByEmployee.set(id, new Set());
       achievedByEmployee.get(id).add(key);
     }
+    const achievedMonthlyCats = monthlyCategories.filter(row => Number.isFinite(row.projected) && row.projected >= 100).length;
     const blocks = [
       section('Doanh thu lũy kế', ['Doanh thu QĐ', 'DT QĐ khoản vay', 'Target tháng', 'Doanh thu dự kiến', '% HT dự kiến'],
         [[v.actual, v.loan, storeTarget, storeForecast, storeForecastRate]], [4]),
       section('Hiệu quả kinh doanh', ['SSG lũy kế', 'Tỷ trọng trả chậm'], [[pct(v.ssg), pct(v.installment)]], [0, 1]),
-      section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Doanh thu QĐ', 'DT trả chậm', 'Tỷ trọng trả chậm', 'Thi đua NH'],
+      section('Doanh thu nhân viên siêu thị', ['STT', 'User', 'Họ tên', 'Target cá nhân', 'Doanh thu QĐ', 'Còn lại', 'DT trả chậm', 'Tỷ trọng trả chậm', 'Thi đua NH'],
         people.map((person, index) => {
           const achieved = achievedByEmployee.get(person.id?.toLowerCase())?.size ?? 0;
-          return [index + 1, person.id, person.name, person.revenue, person.deferred, pct(person.installmentRate),
-            trackedCategories.size ? `${achieved} / ${trackedCategories.size}` : null];
-        }), [5]),
-      section('Ngành hàng siêu thị lũy kế', ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'],
-        monthlyCategories.map((row, index) => {
-          const remaining = Number.isFinite(row.target) && Number.isFinite(row.actual)
-            ? (row.target > 0 && row.actual >= row.target ? 'Đạt' : roundAmount(row.target - row.actual))
+          const remaining = Number.isFinite(person.target) && Number.isFinite(person.revenue)
+            ? (person.target > 0 && person.revenue >= person.target ? 'Đạt' : roundAmount(person.target - person.revenue))
             : null;
-          return [index + 1, row.name, row.target, row.actual, remaining, divide(row.actual, row.target), pct(row.projected)];
-        }), [5, 6]),
+          return [index + 1, person.id, person.name, person.target, person.revenue, remaining, person.deferred, pct(person.installmentRate),
+            trackedCategories.size ? `${achieved} / ${trackedCategories.size}` : null];
+        }), [7]),
+      Object.assign(
+        section('Ngành hàng siêu thị lũy kế', ['STT', 'Ngành hàng', 'Target tháng', 'Lũy kế', 'Còn lại', '% HT', '% dự kiến'],
+          monthlyCategories.map((row, index) => {
+            const remaining = Number.isFinite(row.target) && Number.isFinite(row.actual)
+              ? (row.target > 0 && row.actual >= row.target ? 'Đạt' : roundAmount(row.target - row.actual))
+              : null;
+            return [index + 1, row.name, row.target, row.actual, remaining, divide(row.actual, row.target), pct(row.projected)];
+          }), [5, 6]),
+        monthlyCategories.length ? {
+          badge: {
+            text: `Đạt ${achievedMonthlyCats}/${monthlyCategories.length} NH`,
+            good: achievedMonthlyCats / monthlyCategories.length >= 0.5,
+          },
+        } : {},
+      ),
     ];
     if (goal.showDay) {
       const rawAmount = parseReportNumber(goal.dayGoal) ?? allocation?.amount;
       const amount = Number.isFinite(rawAmount) ? Math.round(rawAmount) : null;
       blocks.push(Object.assign(
-        section('Mục tiêu ngày', ['Doanh thu', 'Trả chậm (35%)'], [[amount, Number.isFinite(amount) ? Math.round(amount * 0.35) : null]]),
+        section('Mục tiêu ngày', ['Doanh thu', 'Doanh thu trả chậm'], [[amount, '35% doanh thu thực']]),
         { accent: 'dayGoal' },
       ));
-      const [year, month] = date.split('-').map(Number);
-      const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
-      const categoryGoals = monthlyCategories.filter(row => Number.isFinite(row.target));
-      if (categoryGoals.length) blocks.push(section('Mục tiêu ngày theo ngành hàng', ['STT', 'Ngành hàng', 'Target NH/ngày'],
-        categoryGoals.map((row, index) => [index + 1, row.name, roundAmount(row.target / daysInMonth)])));
+      if (goal.showDayCategories) {
+        const [year, month] = date.split('-').map(Number);
+        const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+        const categoryGoals = monthlyCategories.filter(row => Number.isFinite(row.target));
+        if (categoryGoals.length) blocks.push(section('Mục tiêu ngày theo ngành hàng', ['STT', 'Ngành hàng', 'Target NH/ngày'],
+          categoryGoals.map((row, index) => [index + 1, row.name, roundAmount(row.target / daysInMonth)])));
+      }
     }
-    if (goal.showWeek && (goal.weekGoal.trim() || goal.weekDaily.trim())) {
+    const weekGoalText = String(goal.weekGoal || '').trim();
+    const weekDailyText = String(goal.weekDaily || '').trim();
+    const weekActionText = String(goal.weekAction || '').trim();
+    if (goal.showWeek && (weekGoalText || weekDailyText || weekActionText)) {
       const start = parseReportDate(goal.weekStart);
       if (!start) throw new Error('Nhập ngày bắt đầu tuần hợp lệ.');
       const end = new Date(start + 'T00:00:00Z');
       end.setUTCDate(end.getUTCDate() + 6);
+      const weekHeaders = [];
+      const weekValues = [];
+      if (weekGoalText) { weekHeaders.push('Mục tiêu doanh thu tuần'); weekValues.push(weekGoalText); }
+      if (weekDailyText) { weekHeaders.push('Doanh thu bình quân/ngày'); weekValues.push(weekDailyText); }
+      if (!weekHeaders.length) { weekHeaders.push('Hành động tuần'); weekValues.push(weekActionText); }
       blocks.push(Object.assign(
         section(`Mục tiêu tuần · ${displayDate(start)} – ${displayDate(end.toISOString().slice(0, 10))}`,
-          ['Mục tiêu doanh thu tuần', 'Doanh thu bình quân/ngày'], [[goal.weekGoal, goal.weekDaily]]),
-        { accent: 'weekGoal' },
+          weekHeaders, [weekValues]),
+        { accent: 'weekGoal', ...(weekActionText && (weekGoalText || weekDailyText) ? { actionText: weekActionText } : {}) },
       ));
     }
     return [{ name: titles.store, blocks, revenueSummary: 'store' }];
@@ -3276,6 +3342,53 @@
       write(store, margin, 25, '#122749', 23, true, width - 200);
       write(displayDate(date), width - 143, 28, '#4b6383', 17, true);
       y = 73;
+    } else if (matrix) {
+      commands.push(() => {
+        const grad = context.createLinearGradient(0, 0, width, 96);
+        grad.addColorStop(0, '#08347a');
+        grad.addColorStop(1, '#1558b3');
+        context.fillStyle = grad;
+        context.fillRect(0, 0, width, 96);
+        context.fillStyle = '#ffcf36';
+        context.fillRect(0, 96, width, 5);
+        context.fillStyle = '#ffffff';
+        context.font = '800 24px Segoe UI, sans-serif';
+        context.textBaseline = 'top';
+        context.fillText(title.toLocaleUpperCase('vi'), margin, 14, width - 480);
+        context.fillStyle = '#ffdf69';
+        context.font = '700 18px Segoe UI, sans-serif';
+        context.fillText(store, margin, 50, width - 480);
+        context.fillStyle = '#ffffff';
+        context.font = '700 17px Segoe UI, sans-serif';
+        context.textAlign = 'right';
+        context.fillText(`Ngày chốt: ${displayDate(date)}`, width - margin, 16);
+        const legend = [
+          { text: '< 80% Cần đẩy', bg: '#fdebec', bd: '#ef9aa4', fg: '#bd2130' },
+          { text: '80–99% Cận đích', bg: '#fef4dd', bd: '#f3c46b', fg: '#b45309' },
+          { text: '≥ 100% Đạt', bg: '#e4f7ec', bd: '#7fd0a0', fg: '#08783f' },
+        ];
+        let rx = width - margin;
+        context.font = '700 13px Segoe UI, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        for (const item of legend) {
+          const pw = context.measureText(item.text).width + 20;
+          const ph = 24;
+          rx -= pw;
+          context.beginPath();
+          context.roundRect(rx, 50, pw, ph, 12);
+          context.fillStyle = item.bg;
+          context.fill();
+          context.strokeStyle = item.bd;
+          context.lineWidth = 1.2;
+          context.stroke();
+          context.fillStyle = item.fg;
+          context.fillText(item.text, rx + pw / 2, 50 + ph / 2);
+          rx -= 8;
+        }
+        context.textAlign = 'left';
+      });
+      y = 114;
     } else {
       paint('#083a8d', 0, 0, width, 92);
       write(title.toLocaleUpperCase('vi'), margin, 10, '#fff', 25, true);
@@ -3283,24 +3396,81 @@
       write(displayDate(date), width - 150, 46, '#fff', 18, true);
       paint('#ffcf36', 0, 92, width, 5);
     }
+    function drawVectorMedal(ctx, cx, cy, rankNum, isGood) {
+      ctx.save();
+      if (rankNum >= 1 && rankNum <= 3) {
+        const p = rankNum === 1
+          ? { ribL: '#dc2626', ribR: '#b91c1c', rim: '#b45309', outer: '#f59e0b', inner: '#fde047', txt: '#78350f' }
+          : rankNum === 2
+            ? { ribL: '#2563eb', ribR: '#1d4ed8', rim: '#475569', outer: '#94a3b8', inner: '#e2e8f0', txt: '#1e293b' }
+            : { ribL: '#0d9488', ribR: '#0f766e', rim: '#7c2d12', outer: '#d97706', inner: '#fdba74', txt: '#7c2d12' };
+        // Ribbons
+        ctx.beginPath();
+        ctx.moveTo(cx - 10, cy - 18); ctx.lineTo(cx - 3, cy - 18); ctx.lineTo(cx + 1, cy - 5); ctx.lineTo(cx - 5, cy - 5);
+        ctx.closePath(); ctx.fillStyle = p.ribL; ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(cx + 10, cy - 18); ctx.lineTo(cx + 3, cy - 18); ctx.lineTo(cx - 1, cy - 5); ctx.lineTo(cx + 5, cy - 5);
+        ctx.closePath(); ctx.fillStyle = p.ribR; ctx.fill();
+        // Outer coin
+        ctx.beginPath();
+        ctx.arc(cx, cy + 4, 13.5, 0, Math.PI * 2);
+        ctx.fillStyle = p.outer; ctx.fill();
+        ctx.lineWidth = 2; ctx.strokeStyle = p.rim; ctx.stroke();
+        // Inner coin
+        ctx.beginPath();
+        ctx.arc(cx, cy + 4, 10.2, 0, Math.PI * 2);
+        ctx.fillStyle = p.inner; ctx.fill();
+        ctx.lineWidth = 1; ctx.strokeStyle = p.outer; ctx.stroke();
+        // Rank number
+        ctx.fillStyle = p.txt;
+        ctx.font = '900 15px Segoe UI, sans-serif';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(String(rankNum), cx, cy + 4.8);
+      } else {
+        const label = `#${rankNum}`;
+        ctx.font = '800 14.5px Segoe UI, sans-serif';
+        const tw = ctx.measureText(label).width;
+        const pw = Math.max(34, tw + 14);
+        const ph = 30;
+        ctx.beginPath();
+        ctx.roundRect(cx - pw / 2, cy - ph / 2 + 2, pw, ph, ph / 2);
+        ctx.fillStyle = isGood ? '#e4f7ec' : '#fdebec';
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = isGood ? '#16a34a' : '#dc2626';
+        ctx.stroke();
+        ctx.fillStyle = isGood ? '#08783f' : '#bd2130';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText(label, cx, cy + 2.5);
+      }
+      ctx.restore();
+    }
     function blockColumnWidths(headers, blockWidth) {
       if (headers[0] !== 'STT') return headers.map(() => blockWidth / headers.length);
       const weights = headers.map(label => {
-        if (label === 'STT') return 0.48;
+        if (label === 'STT') return 0.45;
         if (label === 'Ngành hàng') return 2.55;
-        if (label === 'Họ tên') return 2.15;
-        if (label === 'User') return 0.95;
-        if (label === 'Còn lại') return 1.15;
-        return 1.1;
+        if (label === 'Họ tên') return headers.length >= 9 ? 1.85 : 2.15;
+        if (label === 'User') return 0.85;
+        if (label === 'Target cá nhân') return 1.05;
+        if (label === 'Còn lại') return 0.95;
+        if (label === 'Tỷ trọng trả chậm') return 1.15;
+        if (label === 'Thi đua NH') return 1.0;
+        return 1.05;
       });
       const total = weights.reduce((sum, w) => sum + w, 0);
       return weights.map(w => (blockWidth * w) / total);
     }
     function drawGoalCard(block, left, blockWidth) {
       const top = y;
-      const cardHeight = 148;
       const [values] = block.rows;
       const headers = block.headers;
+      const actionLines = block.actionText
+        ? block.actionText.split(/\r?\n/).map(line => line.trim()).filter(Boolean).flatMap(line => wrap(`• ${line.replace(/^[•\-*]\s*/, '')}`, blockWidth - 78, 16, false))
+        : [];
+      const actionBoxH = actionLines.length ? (42 + actionLines.length * 23 + 14) : 0;
+      const metricH = 104;
+      const cardHeight = 44 + metricH + (actionBoxH ? actionBoxH + 14 : 0);
       const themes = {
         dayGoal: { g0: '#0b5d3b', g1: '#138252', bg: '#f2fbf6', div: '#bfe3ce', lbl: '#2d5a43', val0: '#085c37', val1: '#0f3d75', unit: '#476859', border: '#138252' },
         weekGoal: { g0: '#103b78', g1: '#1f62bd', bg: '#f0f6ff', div: '#bdd4f4', lbl: '#274a7a', val0: '#0d3b7a', val1: '#0b5d3b', unit: '#49678e', border: '#1f62bd' },
@@ -3336,12 +3506,14 @@
           context.font = '700 16px Segoe UI, sans-serif';
           context.fillText(label, x, top + 56, colW - 24);
           const raw = values?.[idx];
-          const formatted = Number.isFinite(raw) ? formatInputNumber(roundAmount(raw)) : (String(raw ?? '').trim() || '—');
-          const unitText = Number.isFinite(raw) ? (block.units?.[idx] ?? 'triệu') : '';
+          const isNumericVal = Number.isFinite(raw);
+          const formatted = isNumericVal ? formatInputNumber(roundAmount(raw)) : (String(raw ?? '').trim() || '—');
+          const unitText = isNumericVal ? (block.units?.[idx] ?? 'triệu') : '';
+          const isLongText = !isNumericVal && formatted.length > 12;
           context.fillStyle = idx === 0 ? theme.val0 : theme.val1;
-          context.font = '700 38px Segoe UI, sans-serif';
+          context.font = `700 ${isLongText ? 28 : 38}px Segoe UI, sans-serif`;
           const numLimit = unitText ? colW - 102 : colW - 28;
-          context.fillText(formatted, x, top + 83, numLimit);
+          context.fillText(formatted, x, top + (isLongText ? 89 : 83), numLimit);
           if (unitText) {
             const numW = Math.min(context.measureText(formatted).width, numLimit);
             context.fillStyle = theme.unit;
@@ -3349,6 +3521,27 @@
             context.fillText(unitText, x + numW + 10, top + 101);
           }
         });
+        if (actionLines.length) {
+          const ax = left + 26;
+          const ay = top + 44 + metricH;
+          const aw = blockWidth - 44;
+          context.beginPath();
+          context.roundRect(ax, ay, aw, actionBoxH, 10);
+          context.fillStyle = '#ffffff';
+          context.fill();
+          context.strokeStyle = theme.div;
+          context.lineWidth = 1.5;
+          context.stroke();
+          context.fillStyle = '#ffcf36';
+          context.fillRect(ax, ay + 1, 5, actionBoxH - 2);
+          context.fillStyle = '#124285';
+          context.font = '800 14px Segoe UI, sans-serif';
+          context.textBaseline = 'top';
+          context.fillText('HÀNH ĐỘNG TUẦN', ax + 16, ay + 11);
+          context.fillStyle = '#1a3152';
+          context.font = '500 16px Segoe UI, sans-serif';
+          actionLines.forEach((line, li) => context.fillText(line, ax + 16, ay + 36 + li * 23, aw - 28));
+        }
         context.restore();
         context.beginPath();
         context.roundRect(left + 1, top + 1, blockWidth - 2, cardHeight - 2, 14);
@@ -3631,11 +3824,178 @@
     function drawBlock(block, left, blockWidth) {
       if (['dayGoal', 'weekGoal', 'monthRemain'].includes(block.accent)) return drawGoalCard(block, left, blockWidth);
       if (block.realtimePeople || block.realtimeCats) return drawRealtimeTableCard(block, left, blockWidth);
-      paint('#083a8d', left, y, blockWidth, 31);
-      write(block.title, left + 10, y + 4, '#fff', 17, true);
-      y += 31;
-      drawRows(block, left, blockWidth, blockColumnWidths(block.headers, blockWidth));
-      y += 13;
+      const cardTop = y;
+      const cardCmds = [];
+      const headH = 42;
+      const theadH = 38;
+      const widths = blockColumnWidths(block.headers, blockWidth);
+      let cursorX = left;
+      const starts = widths.map(w => { const x = cursorX; cursorX += w; return x; });
+      const centerCols = new Set(['STT', 'Thi đua NH']);
+      const leftCols = new Set(['User', 'Họ tên', 'Ngành hàng', 'Nhân viên', 'Nội dung']);
+      const alignOf = label => centerCols.has(label) ? 'center' : leftCols.has(label) ? 'left' : 'right';
+
+      // Rounded-card gradient header + gold bottom accent + optional pill badge
+      cardCmds.push(() => {
+        const grad = context.createLinearGradient(left, cardTop, left + blockWidth, cardTop);
+        grad.addColorStop(0, '#08347a');
+        grad.addColorStop(1, '#1558b3');
+        context.fillStyle = grad;
+        context.fillRect(left, cardTop, blockWidth, headH - 3);
+        context.fillStyle = '#ffcf36';
+        context.fillRect(left, cardTop + headH - 3, blockWidth, 3);
+        context.fillStyle = '#ffffff';
+        context.font = '800 17.5px Segoe UI, sans-serif';
+        context.textAlign = 'left';
+        context.textBaseline = 'middle';
+        context.fillText(block.title, left + 16, cardTop + (headH - 3) / 2);
+        if (block.badge?.text) {
+          context.save();
+          context.font = '800 13.5px Segoe UI, sans-serif';
+          const tw = context.measureText(block.badge.text).width;
+          const pw = tw + 24;
+          const ph = 25;
+          const px = left + blockWidth - pw - 12;
+          const py = cardTop + (headH - 3 - ph) / 2;
+          context.beginPath();
+          context.roundRect(px, py, pw, ph, ph / 2);
+          context.fillStyle = block.badge.good ? '#e4f7ec' : '#fdebec';
+          context.fill();
+          context.strokeStyle = block.badge.good ? '#7fd0a0' : '#ef9aa4';
+          context.lineWidth = 1.2;
+          context.stroke();
+          context.fillStyle = block.badge.good ? '#08783f' : '#bd2130';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillText(block.badge.text, px + pw / 2, py + ph / 2);
+          context.restore();
+        }
+      });
+      y += headH;
+
+      // Table column headers
+      const thTop = y;
+      cardCmds.push(() => {
+        context.fillStyle = '#ffdf69';
+        context.fillRect(left, thTop, blockWidth, theadH);
+        context.fillStyle = '#dfc878';
+        context.fillRect(left, thTop + theadH - 1.5, blockWidth, 1.5);
+        block.headers.forEach((label, col) => {
+          context.save();
+          context.fillStyle = '#122849';
+          context.font = '800 14px Segoe UI, sans-serif';
+          context.textBaseline = 'middle';
+          const align = alignOf(label);
+          if (align === 'center') {
+            context.textAlign = 'center';
+            context.fillText(label, starts[col] + widths[col] / 2, thTop + theadH / 2, widths[col] - 10);
+          } else if (align === 'right') {
+            context.textAlign = 'right';
+            context.fillText(label, starts[col] + widths[col] - 12, thTop + theadH / 2, widths[col] - 18);
+          } else {
+            context.textAlign = 'left';
+            context.fillText(label, starts[col] + 12, thTop + theadH / 2, widths[col] - 18);
+          }
+          context.restore();
+        });
+      });
+      y += theadH;
+
+      // Data rows
+      const dataRows = block.rows.length
+        ? block.rows
+        : [Array.from({ length: block.headers.length }, (_, i) => i === (block.headers[0] === 'STT' ? 1 : 0) ? 'Chưa có dữ liệu' : '')];
+      dataRows.forEach((row, rIdx) => {
+        const isLast = rIdx === dataRows.length - 1;
+        const wrappedCells = row.map((val, col) => {
+          const label = Number.isFinite(val)
+            ? (block.percentages.includes(col) ? formatInputNumber(Number((val * 100).toFixed(2))) + '%' : formatInputNumber(val))
+            : (val || '—');
+          return wrap(label, Math.max(24, widths[col] - 20), 14.5, false);
+        });
+        const maxLines = Math.max(1, ...wrappedCells.map(lines => lines.length));
+        const rowH = Math.max(40, 16 + maxLines * 20) + (isLast ? 4 : 0);
+        const rowTop = y;
+        const fill = rIdx % 2 === 1 ? '#f2f7fc' : '#ffffff';
+
+        cardCmds.push(() => {
+          context.fillStyle = fill;
+          context.fillRect(left, rowTop, blockWidth, rowH);
+          if (!isLast) {
+            context.fillStyle = '#e4ecf6';
+            context.fillRect(left, rowTop + rowH - 1, blockWidth, 1);
+          }
+          const midY = rowTop + rowH / 2;
+          block.headers.forEach((hdr, col) => {
+            const val = row[col];
+            const isProjected = Number.isFinite(val) && ['% dự kiến', '% HT', '% HT target ngày', '% HT Target ngày', '% HT Target', '% HT ngày'].includes(hdr);
+            const isDoneGoal = hdr === 'Còn lại' && (val === 'Đạt' || val === 'Đã về số');
+            const ratioMatch = hdr === 'Thi đua NH' && typeof val === 'string' ? val.match(/^(\d+)\s*\/\s*(\d+)$/) : null;
+            const ratio = ratioMatch && Number(ratioMatch[2]) > 0 ? Number(ratioMatch[1]) / Number(ratioMatch[2]) : null;
+            const isHighlight = isProjected || isDoneGoal || ratio !== null;
+            const color = isProjected ? (val >= 1 ? '#08783f' : '#bd2130')
+              : isDoneGoal ? '#08783f'
+              : ratio !== null ? (ratio >= 0.5 ? '#08783f' : '#bd2130')
+              : (hdr === 'STT' ? '#4a607a' : '#122849');
+            const bold = isHighlight || (hdr === 'Doanh thu QĐ' && Number.isFinite(val)) || (hdr === 'Họ tên' && rIdx < 2);
+            const align = alignOf(hdr);
+            const lines = wrappedCells[col];
+            context.save();
+            context.fillStyle = color;
+            context.font = `${bold ? 700 : 500} 14.5px Segoe UI, sans-serif`;
+            if (lines.length === 1) {
+              context.textBaseline = 'middle';
+              if (align === 'center') {
+                context.textAlign = 'center';
+                context.fillText(lines[0], starts[col] + widths[col] / 2, midY, widths[col] - 12);
+              } else if (align === 'right') {
+                context.textAlign = 'right';
+                context.fillText(lines[0], starts[col] + widths[col] - 12, midY, widths[col] - 18);
+              } else {
+                context.textAlign = 'left';
+                context.fillText(lines[0], starts[col] + 12, midY, widths[col] - 18);
+              }
+            } else {
+              context.textBaseline = 'top';
+              const textStartY = rowTop + (rowH - lines.length * 20) / 2;
+              lines.forEach((line, li) => {
+                if (align === 'center') {
+                  context.textAlign = 'center';
+                  context.fillText(line, starts[col] + widths[col] / 2, textStartY + li * 20, widths[col] - 12);
+                } else if (align === 'right') {
+                  context.textAlign = 'right';
+                  context.fillText(line, starts[col] + widths[col] - 12, textStartY + li * 20, widths[col] - 18);
+                } else {
+                  context.textAlign = 'left';
+                  context.fillText(line, starts[col] + 12, textStartY + li * 20, widths[col] - 18);
+                }
+              });
+            }
+            context.restore();
+          });
+        });
+        y += rowH;
+      });
+
+      const cardH = y - cardTop;
+      commands.push(() => {
+        context.save();
+        context.beginPath();
+        context.roundRect(left, cardTop, blockWidth, cardH, 14);
+        context.clip();
+        context.fillStyle = '#ffffff';
+        context.fillRect(left, cardTop, blockWidth, cardH);
+        cardCmds.forEach(fn => fn());
+        context.restore();
+        context.save();
+        context.beginPath();
+        context.roundRect(left + 0.75, cardTop + 0.75, blockWidth - 1.5, cardH - 1.5, 14);
+        context.strokeStyle = '#c9d8ea';
+        context.lineWidth = 1.5;
+        context.stroke();
+        context.restore();
+      });
+      y += 18;
     }
     function drawPersonalHero(block, left, cardWidth, targetQueue) {
       const top = y;
@@ -3858,14 +4218,16 @@
       for (let i = 0; i < report.cards.length; i += 3) {
         const top = y;
         let bottom = top;
-        report.cards.slice(i, i + 3).forEach(({ blocks }, col) => {
+        report.cards.slice(i, i + 3).forEach(({ blocks, rank: cardRank, achievedGood }, col) => {
           y = top;
           const left = margin + col * (cardWidth + gap);
           const cardCmds = [];
           for (const [index, block] of blocks.entries()) {
             if (index === 0) {
-              const lines = wrap(block.title, cardWidth - 36, 23, true);
-              const headingHeight = 20 + lines.length * 29 + 4;
+              const hasRank = Number.isFinite(cardRank);
+              const badgePad = hasRank ? 50 : 0;
+              const lines = wrap(block.title, cardWidth - 36 - badgePad, 22, true);
+              const headingHeight = Math.max(58, 20 + lines.length * 28 + 4);
               const hTop = y;
               cardCmds.push(() => {
                 const grad = context.createLinearGradient(left, hTop, left + cardWidth, hTop + headingHeight);
@@ -3875,10 +4237,14 @@
                 context.fillRect(left, hTop, cardWidth, headingHeight - 4);
                 context.fillStyle = '#ffcf36';
                 context.fillRect(left, hTop + headingHeight - 4, cardWidth, 4);
+                if (hasRank) {
+                  drawVectorMedal(context, left + 33, hTop + (headingHeight - 4) / 2 - 2, cardRank, achievedGood !== false);
+                }
                 context.fillStyle = '#ffdf69';
-                context.font = '800 23px Segoe UI, sans-serif';
+                context.font = '800 22px Segoe UI, sans-serif';
                 context.textBaseline = 'top';
-                lines.forEach((line, n) => context.fillText(line, left + 18, hTop + 10 + n * 29));
+                const textTop = hTop + Math.max(10, (headingHeight - 4 - lines.length * 28) / 2);
+                lines.forEach((line, n) => context.fillText(line, left + 16 + badgePad, textTop + n * 28));
               });
               y += headingHeight;
               drawPersonalHero(block, left, cardWidth, cardCmds);
@@ -3946,17 +4312,235 @@
         y = bottom + gap;
       }
     } else if (matrix) {
-      const names = report.headings.map(name => wrap(name, 276, 17));
-      const height = 14 + Math.max(1, ...names.map(lines => lines.length)) * 21;
-      paint('#d4ecaa', margin, y, 300, height);
-      write('Nhân viên', margin + 60, y + 7, '#122849', 17, true);
-      names.forEach((lines, index) => {
-        const left = margin + 300 + index * 296;
-        paint('#ffdf69', left, y, 295, height);
-        lines.forEach((line, i) => write(line, left + 10, y + 7 + i * 21, '#122849', 17, true));
+      const stats = report.headingStats || report.headings.map((title, idx) => ({
+        title, rank: idx + 1, achieved: 0, total: 0, ratio: null, good: true, isShop: title === 'Tổng siêu thị' || title === 'TỔNG SIÊU THỊ',
+      }));
+      const block = report.blocks[0];
+      const sttW = matrixWidths[0];
+      const catW = matrixWidths[1];
+      const groupW = 96 + 96 + 104;
+      const subWidths = [96, 96, 104];
+      const tableLeft = margin;
+      const tableW = content;
+      const nameLinesList = stats.map(s => wrap(s.title, groupW - 22, 16, true));
+      const maxNameLines = Math.max(1, ...nameLinesList.map(l => l.length));
+      const topRowH = 50 + maxNameLines * 21 + 10;
+      const subRowH = 34;
+      const headerTotalH = topRowH + subRowH;
+      const tableTop = y;
+
+      // 1. Two-tier Matrix Header (merged yellow STT + Ngành hàng, centered employee headers with large medals, navy Store Total)
+      commands.push(() => {
+        // Merged STT
+        context.fillStyle = '#ffdf69';
+        context.fillRect(tableLeft, tableTop, sttW, headerTotalH);
+        context.fillStyle = '#122849';
+        context.font = '800 15px Segoe UI, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('STT', tableLeft + sttW / 2, tableTop + headerTotalH / 2);
+
+        // Merged Ngành hàng
+        context.fillStyle = '#ffdf69';
+        context.fillRect(tableLeft + sttW, tableTop, catW, headerTotalH);
+        context.fillStyle = '#122849';
+        context.font = '800 16px Segoe UI, sans-serif';
+        context.fillText('Ngành hàng', tableLeft + sttW + catW / 2, tableTop + headerTotalH / 2);
+
+        // Employee & Store Total headers
+        stats.forEach((item, gi) => {
+          const gx = tableLeft + sttW + catW + gi * groupW;
+          const belowAvg = !item.isShop && item.ratio !== null && !item.good;
+          if (item.isShop) {
+            const g = context.createLinearGradient(gx, tableTop, gx, tableTop + topRowH);
+            g.addColorStop(0, '#0b3a82');
+            g.addColorStop(1, '#124b9e');
+            context.fillStyle = g;
+            context.fillRect(gx, tableTop, groupW, topRowH);
+            context.fillStyle = '#ffdf69';
+            context.font = '800 17px Segoe UI, sans-serif';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            context.fillText(item.title, gx + groupW / 2, tableTop + topRowH / 2, groupW - 16);
+          } else {
+            context.fillStyle = belowAvg ? '#fde2e5' : '#ffdf69';
+            context.fillRect(gx, tableTop, groupW, topRowH);
+            drawVectorMedal(context, gx + groupW / 2, tableTop + 25, item.rank, item.good);
+            const lines = nameLinesList[gi];
+            const textAreaTop = tableTop + 48;
+            const textAreaH = topRowH - 52;
+            const startY = textAreaTop + Math.max(0, (textAreaH - lines.length * 21) / 2) + 10;
+            context.fillStyle = belowAvg ? '#9f1239' : '#122849';
+            context.font = '800 15.5px Segoe UI, sans-serif';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            lines.forEach((line, li) => context.fillText(line, gx + groupW / 2, startY + li * 21, groupW - 16));
+          }
+          // Sub-header row: Target | Lũy kế | % dự kiến
+          context.fillStyle = item.isShop ? '#dbe9fb' : '#fff2c2';
+          context.fillRect(gx, tableTop + topRowH, groupW, subRowH);
+          const subLabels = ['Target', 'Lũy kế', '% dự kiến'];
+          let sx = gx;
+          subLabels.forEach((lbl, si) => {
+            context.fillStyle = item.isShop ? '#0b3a82' : '#213a5c';
+            context.font = '700 13.5px Segoe UI, sans-serif';
+            context.textAlign = 'center';
+            context.textBaseline = 'middle';
+            context.fillText(lbl, sx + subWidths[si] / 2, tableTop + topRowH + subRowH / 2);
+            if (si > 0) {
+              context.fillStyle = '#bccbe0';
+              context.fillRect(sx, tableTop + topRowH, 1, subRowH);
+            }
+            sx += subWidths[si];
+          });
+          // Divider between top row and sub row
+          context.fillStyle = item.isShop ? '#082d66' : (belowAvg ? '#e9a3ad' : '#d5b84e');
+          context.fillRect(gx, tableTop + topRowH, groupW, 1.5);
+        });
+        context.textAlign = 'left';
       });
-      y += height;
-      drawRows(report.blocks[0], margin, content, matrixWidths);
+      y += headerTotalH;
+
+      // 2. Data rows (uniform white/blue alternating striping across STT, Ngành hàng, Target, Lũy kế + 3-color % dự kiến heatmap)
+      const dataRows = block.rows.length ? block.rows : [Array.from({ length: block.headers.length }, (_, i) => i === 1 ? 'Chưa có dữ liệu' : '')];
+      dataRows.forEach((row, rIdx) => {
+        const catLines = wrap(row[1] || '—', catW - 20, 15, true);
+        const rowH = Math.max(38, 14 + catLines.length * 20);
+        const rowTop = y;
+        const stripeBg = rIdx % 2 === 1 ? '#f2f7fc' : '#ffffff';
+        const shopStripeBg = rIdx % 2 === 1 ? '#e8f1fd' : '#f4f8ff';
+
+        commands.push(() => {
+          context.fillStyle = stripeBg;
+          context.fillRect(tableLeft, rowTop, tableW, rowH);
+          const midY = rowTop + rowH / 2;
+
+          // STT
+          context.fillStyle = '#355072';
+          context.font = '700 15px Segoe UI, sans-serif';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillText(row[0] != null ? String(row[0]) : '', tableLeft + sttW / 2, midY);
+
+          // Ngành hàng (same striping as STT/Target/Lũy kế!)
+          context.fillStyle = '#132c4c';
+          context.font = '700 15px Segoe UI, sans-serif';
+          context.textAlign = 'left';
+          context.textBaseline = 'top';
+          const catStartY = rowTop + (rowH - catLines.length * 20) / 2;
+          catLines.forEach((line, li) => context.fillText(line, tableLeft + sttW + 10, catStartY + li * 20, catW - 18));
+
+          // Group cells
+          stats.forEach((item, gi) => {
+            const gx = tableLeft + sttW + catW + gi * groupW;
+            let sx = gx;
+            for (let si = 0; si < 3; si++) {
+              const colIdx = 2 + gi * 3 + si;
+              const val = row[colIdx];
+              const cw = subWidths[si];
+              if (si === 2 && Number.isFinite(val)) {
+                const bg = val >= 1 ? '#e4f7ec' : val >= 0.8 ? '#fef4dd' : '#fdebec';
+                const fg = val >= 1 ? '#08783f' : val >= 0.8 ? '#b45309' : '#bd2130';
+                context.fillStyle = bg;
+                context.fillRect(sx, rowTop, cw, rowH);
+                context.fillStyle = fg;
+                context.font = '800 15px Segoe UI, sans-serif';
+                context.textAlign = 'right';
+                context.textBaseline = 'middle';
+                context.fillText(formatInputNumber(Number((val * 100).toFixed(1))) + '%', sx + cw - 10, midY, cw - 16);
+              } else {
+                if (item.isShop) {
+                  context.fillStyle = shopStripeBg;
+                  context.fillRect(sx, rowTop, cw, rowH);
+                }
+                const str = Number.isFinite(val)
+                  ? (si === 2 ? formatInputNumber(Number((val * 100).toFixed(1))) + '%' : formatInputNumber(val))
+                  : '—';
+                context.fillStyle = Number.isFinite(val) ? '#122849' : '#7a8ea8';
+                context.font = `${item.isShop && Number.isFinite(val) ? 600 : 400} 15px Segoe UI, sans-serif`;
+                context.textAlign = 'right';
+                context.textBaseline = 'middle';
+                context.fillText(str, sx + cw - 10, midY, cw - 16);
+              }
+              if (si > 0) {
+                context.fillStyle = '#bccbe0';
+                context.fillRect(sx, rowTop, 1, rowH);
+              }
+              sx += cw;
+            }
+          });
+          // Horizontal thin border
+          context.fillStyle = '#bccbe0';
+          context.fillRect(tableLeft, rowTop + rowH - 1, tableW, 1);
+          context.textAlign = 'left';
+        });
+        y += rowH;
+      });
+
+      // 3. Footer row: Tổng đạt NH with fully rounded pill badges ("Đạt xx/yy NH (zzz%)")
+      const footH = 46;
+      const footTop = y;
+      commands.push(() => {
+        context.fillStyle = '#fff2c2';
+        context.fillRect(tableLeft, footTop, sttW + catW, footH);
+        context.fillStyle = '#08347a';
+        context.font = '800 15.5px Segoe UI, sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'middle';
+        context.fillText('Tổng đạt NH', tableLeft + (sttW + catW) / 2, footTop + footH / 2);
+
+        context.fillStyle = '#eef4fb';
+        context.fillRect(tableLeft + sttW + catW, footTop, tableW - sttW - catW, footH);
+
+        stats.forEach((item, gi) => {
+          const gx = tableLeft + sttW + catW + gi * groupW;
+          const pctNum = item.total > 0 ? Math.round((item.achieved / item.total) * 100) : 0;
+          const pillText = item.total > 0 ? `Đạt ${item.achieved}/${item.total} NH (${pctNum}%)` : '—';
+          context.save();
+          context.font = '800 14px Segoe UI, sans-serif';
+          const tw = context.measureText(pillText).width;
+          const pw = Math.min(groupW - 18, tw + 26);
+          const ph = 30;
+          const px = gx + (groupW - pw) / 2;
+          const py = footTop + (footH - ph) / 2;
+          context.beginPath();
+          context.roundRect(px, py, pw, ph, ph / 2);
+          context.fillStyle = item.good ? '#e4f7ec' : '#fdebec';
+          context.fill();
+          context.strokeStyle = item.good ? '#7fd0a0' : '#ef9aa4';
+          context.lineWidth = 1.5;
+          context.stroke();
+          context.fillStyle = item.good ? '#08783f' : '#bd2130';
+          context.textAlign = 'center';
+          context.textBaseline = 'middle';
+          context.fillText(pillText, gx + groupW / 2, footTop + footH / 2, pw - 14);
+          context.restore();
+        });
+
+        // Crisp 2-level vertical & horizontal group borders across the entire Matrix table
+        const totalH = footTop + footH - tableTop;
+        // Header bottom & footer top strong borders
+        context.fillStyle = '#1e4b85';
+        context.fillRect(tableLeft, tableTop + headerTotalH - 1.5, tableW, 2);
+        context.fillRect(tableLeft, footTop - 1, tableW, 2);
+        // Strong vertical border between STT and Ngành hàng (stops above merged footer label)
+        context.fillRect(tableLeft + sttW - 1, tableTop, 2, footTop - tableTop);
+        // Strong vertical border between Ngành hàng and first employee
+        context.fillRect(tableLeft + sttW + catW - 1, tableTop, 2, totalH);
+        // Strong vertical dividers between each employee & before Store Total
+        stats.forEach((item, gi) => {
+          if (gi === 0) return;
+          const gx = tableLeft + sttW + catW + gi * groupW;
+          context.fillStyle = item.isShop ? '#082d66' : '#1e4b85';
+          context.fillRect(gx - 1, tableTop, item.isShop ? 2.5 : 2, totalH);
+        });
+        // Crisp outer frame border
+        context.strokeStyle = '#1e4b85';
+        context.lineWidth = 2.5;
+        context.strokeRect(tableLeft + 0.5, tableTop + 0.5, tableW - 1, totalH - 1);
+        context.textAlign = 'left';
+      });
+      y += footH + 14;
     } else if (report.revenueSummary === 'realtime') {
       const top = y;
       commands.push(() => drawRealtimeHero(context, margin, top, content, report.blocks));
